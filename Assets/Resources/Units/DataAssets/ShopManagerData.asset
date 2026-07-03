@@ -14,15 +14,15 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   poolConfigs:
   - unitRare: 1
-    cardCount: 29
+    cardCount: 14
   - unitRare: 2
-    cardCount: 22
-  - unitRare: 3
-    cardCount: 18
-  - unitRare: 4
     cardCount: 12
-  - unitRare: 5
+  - unitRare: 3
+    cardCount: 11
+  - unitRare: 4
     cardCount: 10
+  - unitRare: 5
+    cardCount: 9
   probabilityConfigs:
   - shopLevel: 1
     weightT1: 100

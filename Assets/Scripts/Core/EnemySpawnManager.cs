@@ -44,14 +44,14 @@ public class EnemyWaveConfig
     [Tooltip("Hive Boss threat value override for this wave.")]
     public int hiveThreatValue = 50;
 
-    [Header("Soft Enrage Spawning")]
-    [Tooltip("Enemy prefab pool periodically spawned by the Hive Boss in this wave. Prefabs must have UnitLogic.")]
+    [Header("Wave Reinforcements")]
+    [Tooltip("Enemy prefab pool periodically reinforced by the Hive Boss in this wave. Prefabs must have UnitLogic.")]
     public List<GameObject> hiveEnemyPool = new List<GameObject>();
 
     [Tooltip("Initial spawn interval for this wave, in seconds.")]
     public float baseSpawnInterval = 6f;
 
-    [Tooltip("Linear interval reduction per elapsed battle second. Use 0 for constant spawn speed.")]
+    [Tooltip("Linear reinforcement interval reduction per elapsed battle second. Use 0 for constant spawn speed.")]
     public float enrageAcceleration = 0.05f;
 
     [Tooltip("Minimum spawn interval for this wave.")]
@@ -60,7 +60,7 @@ public class EnemyWaveConfig
 
 /// <summary>
 /// Enemy spawn lifecycle manager.
-/// Handles deployment warnings, battle start enemies, wave-specific Hive Boss spawning, and Hive-bound soft enrage spawns.
+/// Handles deployment warnings, battle start enemies, wave-specific Hive Boss spawning, and Hive-bound wave reinforcements.
 /// </summary>
 public class EnemySpawnManager : MonoBehaviour
 {
@@ -79,13 +79,13 @@ public class EnemySpawnManager : MonoBehaviour
 
     private readonly List<GameObject> warningObjects = new List<GameObject>();
     private readonly List<UnitLogic> spawnedEnemies = new List<UnitLogic>();
+    private readonly WavePlanResolver wavePlanResolver = new WavePlanResolver();
 
+    private WavePlan currentWavePlan;
     private UnitLogic hiveBoss;
     private bool spawningActive;
     private bool boundToFlowManager;
     private bool warnedEmptyHivePool;
-    private bool warnedMissingWaveConfig;
-    private bool warnedMissingTableWave;
     private bool warnedMissingUnitDataManager;
     private float spawnCountdown;
     private int lastSpawnX = -1;
@@ -93,12 +93,6 @@ public class EnemySpawnManager : MonoBehaviour
     public UnitLogic HiveBoss => hiveBoss;
     public IReadOnlyList<UnitLogic> SpawnedEnemies => spawnedEnemies;
     public bool IsSpawningActive => spawningActive;
-
-    private struct ActiveWaveData
-    {
-        public WaveNodeData TableWave;
-        public EnemyWaveConfig FallbackWave;
-    }
 
     private void Awake()
     {
@@ -194,19 +188,8 @@ public class EnemySpawnManager : MonoBehaviour
             return;
         }
 
-        ActiveWaveData waveData = GetActiveWaveData(true);
-        if (waveData.TableWave != null)
-        {
-            SpawnHiveEnemy(waveData.TableWave);
-            spawnCountdown = GetCurrentSpawnInterval(waveData.TableWave);
-            return;
-        }
-
-        if (waveData.FallbackWave != null)
-        {
-            SpawnHiveEnemy(waveData.FallbackWave);
-            spawnCountdown = GetCurrentSpawnInterval(waveData.FallbackWave);
-        }
+        SpawnWaveReinforcement();
+        spawnCountdown = GetCurrentSpawnInterval();
     }
 
     /// <summary>
@@ -217,6 +200,7 @@ public class EnemySpawnManager : MonoBehaviour
     {
         spawningActive = false;
         spawnCountdown = 0f;
+        currentWavePlan = null;
         ClearWarnings();
 
         if (clearEnemies)
@@ -282,22 +266,26 @@ public class EnemySpawnManager : MonoBehaviour
     {
         spawningActive = false;
         warnedEmptyHivePool = false;
-        warnedMissingWaveConfig = false;
-        warnedMissingTableWave = false;
         warnedMissingUnitDataManager = false;
+        wavePlanResolver.ResetWarnings();
         ClearWarnings();
         ClearSpawnedEnemies();
+        currentWavePlan = ResolveCurrentWavePlan();
         CreateWarningProjections();
     }
 
     private void EnterBattleSpawning()
     {
         warnedEmptyHivePool = false;
-        warnedMissingWaveConfig = false;
-        warnedMissingTableWave = false;
         warnedMissingUnitDataManager = false;
         ClearWarnings();
         ClearSpawnedEnemies();
+        if (currentWavePlan == null)
+        {
+            wavePlanResolver.ResetWarnings();
+            currentWavePlan = ResolveCurrentWavePlan();
+        }
+
         SpawnInitialEnemies();
         SpawnHiveBoss();
         spawningActive = true;
@@ -320,24 +308,17 @@ public class EnemySpawnManager : MonoBehaviour
             return;
         }
 
-        ActiveWaveData waveData = GetActiveWaveData(true);
-        if (waveData.TableWave != null)
+        if (currentWavePlan == null)
         {
-            for (int i = 0; i < waveData.TableWave.InitialEnemyConfigs.Count; i++)
-            {
-                CreateWarningAt(gridManager, waveData.TableWave.InitialEnemyConfigs[i].GridPosition);
-            }
-
             return;
         }
 
-        List<InitialEnemyConfig> configs = GetCurrentInitialEnemyConfigs(waveData.FallbackWave);
-        for (int i = 0; i < configs.Count; i++)
+        for (int i = 0; i < currentWavePlan.InitialSpawns.Count; i++)
         {
-            InitialEnemyConfig config = configs[i];
-            if (config != null)
+            WaveSpawnPlan spawn = currentWavePlan.InitialSpawns[i];
+            if (spawn != null)
             {
-                CreateWarningAt(gridManager, config.gridPosition);
+                CreateWarningAt(gridManager, spawn.GridPosition);
             }
         }
     }
@@ -346,6 +327,7 @@ public class EnemySpawnManager : MonoBehaviour
     {
         if (gridManager == null || !gridManager.IsInsideBattlefield(gridPosition))
         {
+            Debug.LogWarning("<color=orange>[Enemy Warning]</color> Grid position " + gridPosition + " is outside the 5x5 battlefield. Warning skipped.");
             return;
         }
 
@@ -356,187 +338,98 @@ public class EnemySpawnManager : MonoBehaviour
 
     private void SpawnInitialEnemies()
     {
-        ActiveWaveData waveData = GetActiveWaveData(true);
-        if (waveData.TableWave != null)
+        if (currentWavePlan == null)
         {
-            for (int i = 0; i < waveData.TableWave.InitialEnemyConfigs.Count; i++)
-            {
-                WaveEnemyConfigData config = waveData.TableWave.InitialEnemyConfigs[i];
-                if (config != null)
-                {
-                    SpawnEnemyAtChessId(config.ChessId, config.GridPosition, false);
-                }
-            }
-
             return;
         }
 
-        List<InitialEnemyConfig> configs = GetCurrentInitialEnemyConfigs(waveData.FallbackWave);
-        for (int i = 0; i < configs.Count; i++)
+        for (int i = 0; i < currentWavePlan.InitialSpawns.Count; i++)
         {
-            InitialEnemyConfig config = configs[i];
-            if (config == null || config.enemyPrefab == null)
-            {
-                Debug.LogWarning("<color=orange>[Enemy Spawn]</color> Initial enemy config is missing enemyPrefab. Skipped.");
-                continue;
-            }
-
-            SpawnEnemyAtPrefab(config.enemyPrefab, config.gridPosition, false);
+            SpawnWaveUnit(currentWavePlan.InitialSpawns[i], null, false);
         }
-    }
-
-    private List<InitialEnemyConfig> GetCurrentInitialEnemyConfigs(EnemyWaveConfig waveConfig)
-    {
-        if (waveConfig != null && waveConfig.initialEnemyConfigs != null && waveConfig.initialEnemyConfigs.Count > 0)
-        {
-            return waveConfig.initialEnemyConfigs;
-        }
-
-        return initialEnemyConfigs;
-    }
-
-    private ActiveWaveData GetActiveWaveData(bool warnIfMissingTableWave)
-    {
-        WaveNodeData tableWave = GetCurrentTableWaveData(out bool hasWaveTableRows);
-        if (tableWave != null)
-        {
-            return new ActiveWaveData { TableWave = tableWave };
-        }
-
-        if (hasWaveTableRows)
-        {
-            if (warnIfMissingTableWave)
-            {
-                WarnMissingTableWaveOnce();
-            }
-
-            return new ActiveWaveData();
-        }
-
-        return new ActiveWaveData { FallbackWave = GetCurrentFallbackWaveConfig() };
-    }
-
-    private WaveNodeData GetCurrentTableWaveData(out bool hasWaveTableRows)
-    {
-        hasWaveTableRows = false;
-        if (StageMapManager.Instance == null)
-        {
-            return null;
-        }
-
-        return StageMapManager.Instance.TryGetCurrentWaveNode(out WaveNodeData waveData, out hasWaveTableRows) ? waveData : null;
-    }
-
-    private EnemyWaveConfig GetCurrentFallbackWaveConfig()
-    {
-        string currentWaveId = StageMapManager.Instance != null ? StageMapManager.Instance.CurrentBattleWaveId : string.Empty;
-        if (string.IsNullOrWhiteSpace(currentWaveId) || enemyWaveConfigs == null)
-        {
-            return null;
-        }
-
-        for (int i = 0; i < enemyWaveConfigs.Count; i++)
-        {
-            EnemyWaveConfig waveConfig = enemyWaveConfigs[i];
-            if (waveConfig != null && string.Equals(waveConfig.waveId, currentWaveId, StringComparison.OrdinalIgnoreCase))
-            {
-                return waveConfig;
-            }
-        }
-
-        if (!warnedMissingWaveConfig)
-        {
-            warnedMissingWaveConfig = true;
-            Debug.LogWarning("<color=orange>[Map Wave]</color> Cannot find fallback enemy wave config for waveId=" + currentWaveId + ". Fallback initialEnemyConfigs will be used where possible.");
-        }
-
-        return null;
     }
 
     private void SpawnHiveBoss()
     {
         hiveBoss = null;
 
-        ActiveWaveData waveData = GetActiveWaveData(true);
-        if (waveData.TableWave != null)
-        {
-            SpawnTableHiveBoss(waveData.TableWave);
-            return;
-        }
-
-        EnemyWaveConfig waveConfig = waveData.FallbackWave;
-        if (waveConfig == null || waveConfig.hiveBossPrefab == null)
+        if (currentWavePlan == null || !currentWavePlan.HasBoss)
         {
             return;
         }
 
-        hiveBoss = SpawnEnemyAtPrefab(waveConfig.hiveBossPrefab, waveConfig.hiveGridPosition, true);
+        hiveBoss = SpawnWaveUnit(currentWavePlan.BossSpawn, null, true);
         if (hiveBoss == null)
         {
-            return;
-        }
-
-        hiveBoss.maxHp = Mathf.Max(1, waveConfig.hiveMaxHp);
-        hiveBoss.currentHp = hiveBoss.maxHp;
-        hiveBoss.armor = Mathf.Max(0, waveConfig.hiveArmor);
-        hiveBoss.moveSpeed = 0f;
-        hiveBoss.threatValue = Mathf.Max(0, waveConfig.hiveThreatValue);
-    }
-
-    private void SpawnTableHiveBoss(WaveNodeData tableWave)
-    {
-        if (tableWave == null || !tableWave.HasBoss || tableWave.BossInfo == null || !tableWave.BossInfo.HasBossChessId)
-        {
-            return;
-        }
-
-        hiveBoss = SpawnEnemyAtChessId(tableWave.BossInfo.BossChessId, tableWave.BossInfo.GridPosition, true);
-        if (hiveBoss != null)
-        {
-            // 母巢本身是据点，不参与普通前进。
-            hiveBoss.moveSpeed = 0f;
+            Debug.LogWarning("<color=orange>[Wave Plan]</color> Boss is configured for wave " + currentWavePlan.WaveId + " but could not be spawned. Wave reinforcements will not run.");
         }
     }
 
-    private void SpawnHiveEnemy(WaveNodeData tableWave)
+    private void SpawnWaveReinforcement()
     {
-        if (tableWave == null || tableWave.BossInfo == null || tableWave.BossInfo.SpawnPoolChessIds == null || tableWave.BossInfo.SpawnPoolChessIds.Count == 0)
+        if (currentWavePlan == null || !currentWavePlan.HasReinforcements)
         {
             WarnEmptyHivePoolOnce();
             return;
         }
 
-        string chessId = tableWave.BossInfo.SpawnPoolChessIds[UnityEngine.Random.Range(0, tableWave.BossInfo.SpawnPoolChessIds.Count)];
-        if (string.IsNullOrWhiteSpace(chessId))
+        WaveSpawnPlan reinforcement = currentWavePlan.GetRandomReinforcement();
+        if (reinforcement == null)
         {
             return;
         }
 
-        int spawnX = RollSpawnXWithoutRepeat();
-        SpawnEnemyAtChessId(chessId, new Vector2Int(spawnX, BoardLayout.EnemyNestY), false);
+        SpawnWaveUnit(reinforcement, new Vector2Int(RollSpawnXWithoutRepeat(), BoardLayout.EnemyNestY), false);
     }
 
-    private void SpawnHiveEnemy(EnemyWaveConfig waveConfig)
+    private UnitLogic SpawnWaveUnit(WaveSpawnPlan spawn, Vector2Int? overrideGridPosition, bool isHive)
     {
-        if (waveConfig == null)
+        if (spawn == null || !spawn.HasPayload)
+        {
+            return null;
+        }
+
+        Vector2Int gridPosition = overrideGridPosition.HasValue ? overrideGridPosition.Value : spawn.GridPosition;
+        UnitLogic unit = null;
+        if (spawn.PayloadType == WaveSpawnPayloadType.ChessId)
+        {
+            unit = SpawnEnemyAtChessId(spawn.ChessId, gridPosition, isHive);
+        }
+        else if (spawn.PayloadType == WaveSpawnPayloadType.Prefab)
+        {
+            unit = SpawnEnemyAtPrefab(spawn.Prefab, gridPosition, isHive);
+        }
+
+        if (unit != null && isHive)
+        {
+            ApplyBossOverrides(unit, spawn);
+        }
+
+        return unit;
+    }
+
+    private WavePlan ResolveCurrentWavePlan()
+    {
+        return wavePlanResolver.ResolveCurrent(StageMapManager.Instance, enemyWaveConfigs, initialEnemyConfigs);
+    }
+
+    private void ApplyBossOverrides(UnitLogic unit, WaveSpawnPlan spawn)
+    {
+        if (unit == null)
         {
             return;
         }
 
-        if (waveConfig.hiveEnemyPool == null || waveConfig.hiveEnemyPool.Count == 0)
-        {
-            WarnEmptyHivePoolOnce();
-            return;
-        }
-
-        GameObject prefab = waveConfig.hiveEnemyPool[UnityEngine.Random.Range(0, waveConfig.hiveEnemyPool.Count)];
-        if (prefab == null)
+        unit.moveSpeed = 0f;
+        if (spawn == null || !spawn.OverrideBossStats)
         {
             return;
         }
 
-        int spawnX = RollSpawnXWithoutRepeat();
-        SpawnEnemyAtPrefab(prefab, new Vector2Int(spawnX, BoardLayout.EnemyNestY), false);
+        unit.maxHp = Mathf.Max(1, spawn.BossMaxHp);
+        unit.currentHp = unit.maxHp;
+        unit.armor = Mathf.Max(0, spawn.BossArmor);
+        unit.threatValue = Mathf.Max(0, spawn.BossThreatValue);
     }
 
     private UnitLogic SpawnEnemyAtChessId(string chessId, Vector2Int gridPosition, bool isHive)
@@ -552,7 +445,7 @@ public class EnemySpawnManager : MonoBehaviour
             if (!warnedMissingUnitDataManager)
             {
                 warnedMissingUnitDataManager = true;
-                Debug.LogWarning("<color=orange>[Enemy Spawn]</color> UnitDataManager is missing. Cannot spawn ChessId=" + chessId + " from WaveNode.csv.");
+                Debug.LogWarning("<color=orange>[Enemy Spawn]</color> UnitDataManager is missing. Cannot spawn ChessId=" + chessId + " from wave plan.");
             }
 
             return null;
@@ -653,60 +546,13 @@ public class EnemySpawnManager : MonoBehaviour
 
     private float GetCurrentSpawnInterval()
     {
-        ActiveWaveData waveData = GetActiveWaveData(false);
-        if (waveData.TableWave != null)
+        if (currentWavePlan != null && currentWavePlan.Timing != null)
         {
-            return GetCurrentSpawnInterval(waveData.TableWave);
-        }
-
-        if (waveData.FallbackWave != null)
-        {
-            return GetCurrentSpawnInterval(waveData.FallbackWave);
+            float elapsed = GameFlowManager.Instance != null ? GameFlowManager.Instance.BattleElapsedSeconds : 0f;
+            return currentWavePlan.Timing.GetInterval(elapsed);
         }
 
         return 0.1f;
-    }
-
-    private void WarnMissingTableWaveOnce()
-    {
-        if (warnedMissingTableWave)
-        {
-            return;
-        }
-
-        warnedMissingTableWave = true;
-        string currentWaveId = StageMapManager.Instance != null ? StageMapManager.Instance.CurrentBattleWaveId : string.Empty;
-        if (string.IsNullOrWhiteSpace(currentWaveId))
-        {
-            Debug.LogWarning("<color=orange>[WaveNode.csv]</color> WaveNode.csv has loaded wave rows, so Inspector enemy wave fallbacks are ignored. No current battle wave is selected.");
-            return;
-        }
-
-        Debug.LogWarning("<color=orange>[WaveNode.csv]</color> WaveNode.csv has loaded wave rows, so it is the only enemy wave data source. Cannot find waveId=" + currentWaveId + "; Inspector enemy wave fallbacks are ignored.");
-    }
-
-    private float GetCurrentSpawnInterval(WaveNodeData tableWave)
-    {
-        if (tableWave == null || tableWave.BossSpawn == null)
-        {
-            return 0.1f;
-        }
-
-        float elapsed = GameFlowManager.Instance != null ? GameFlowManager.Instance.BattleElapsedSeconds : 0f;
-        float interval = tableWave.BossSpawn.BaseSpawnInterval - elapsed * tableWave.BossSpawn.EnrageAcceleration;
-        return Mathf.Max(tableWave.BossSpawn.MinSpawnInterval, interval);
-    }
-
-    private float GetCurrentSpawnInterval(EnemyWaveConfig waveConfig)
-    {
-        if (waveConfig == null)
-        {
-            return 0.1f;
-        }
-
-        float elapsed = GameFlowManager.Instance != null ? GameFlowManager.Instance.BattleElapsedSeconds : 0f;
-        float interval = waveConfig.baseSpawnInterval - elapsed * waveConfig.enrageAcceleration;
-        return Mathf.Max(waveConfig.minSpawnInterval, interval);
     }
 
     private void WarnEmptyHivePoolOnce()
@@ -717,7 +563,7 @@ public class EnemySpawnManager : MonoBehaviour
         }
 
         warnedEmptyHivePool = true;
-        Debug.LogWarning("<color=orange>[Soft Enrage Spawn]</color> Current wave hive spawn pool is empty. Hive periodic spawning is skipped.");
+        Debug.LogWarning("<color=orange>[Wave Reinforcement]</color> Current wave reinforcement pool is empty. Hive periodic spawning is skipped.");
     }
 
     private void ClearWarnings()

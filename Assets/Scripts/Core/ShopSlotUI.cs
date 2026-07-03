@@ -52,7 +52,14 @@ public class ShopSlotUI : MonoBehaviour
         }
 
         string displayName = string.IsNullOrEmpty(unitData.chessName) ? unitData.chessId : unitData.chessName;
-        buttonText.text = unitData.unitRare + " Cost " + displayName + "\nPrice: " + unitData.unitPrice + " (Pop: " + unitData.unitCost + ")";
+        string traitNames = UnitDataManager.Instance != null
+            ? UnitDataManager.Instance.GetUnitTraitDisplayNames(unitData)
+            : (string.IsNullOrWhiteSpace(unitData.unionId) ? "无" : unitData.unionId);
+
+        buttonText.text = unitData.unitRare + " Cost\n"
+            + displayName + "\n"
+            + "羁绊: " + traitNames + "\n"
+            + "Price: " + unitData.unitPrice + " (Pop: " + unitData.unitCost + ")";
     }
 
     private void Update()

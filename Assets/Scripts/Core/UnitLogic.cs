@@ -162,11 +162,7 @@ public sealed class UnitLogic : MonoBehaviour
     private float targetSearchCooldown;
     private bool runtimeValuesInitialized;
     private bool hasTriggeredBayonetContact;
-    private int temporaryArmorBonus;
-    private float temporaryAttackSpeedMultiplier = 1f;
-    private int temporaryTraitEffectIndex;
-    private readonly List<string> temporaryTraitModifierKeys = new List<string>();
-
+    private bool commitToCurrentTargetUntilResolved;
     public IReadOnlyDictionary<string, float> IndependentAmpModifiers => independentAmpModifiers;
     public IReadOnlyDictionary<string, float> IndependentReductionModifiers => independentReductionModifiers;
     public IReadOnlyDictionary<string, float> FlatReductionModifiers => flatReductionModifiers;
@@ -309,7 +305,11 @@ public sealed class UnitLogic : MonoBehaviour
     public int currentAmmo
     {
         get => ShouldPreviewConfig() ? Mathf.Max(0, unitDataConfig.ammo) : runtimeCurrentAmmo;
-        set => runtimeCurrentAmmo = Mathf.Clamp(value, 0, Mathf.Max(0, runtimeMaxAmmo));
+        set
+        {
+            runtimeCurrentAmmo = Mathf.Clamp(value, 0, Mathf.Max(0, runtimeMaxAmmo));
+            ExitBayonetModeIfAmmoRestored();
+        }
     }
 
     public int ammo
@@ -470,6 +470,11 @@ public sealed class UnitLogic : MonoBehaviour
             return;
         }
 
+        if (TickCommittedTarget())
+        {
+            return;
+        }
+
         UnitLogic attackTarget = FindBestTargetInCurrentAttackRange();
         if (attackTarget != null)
         {
@@ -507,7 +512,6 @@ public sealed class UnitLogic : MonoBehaviour
 
     public void InitializeFromConfig(UnitLogicDataSO config, UnitFaction initialFaction, List<TraitSO> injectedTraits)
     {
-        ResetTemporarySynergyModifiers();
         ClearCombatModifiers();
         ApplyUnitDataConfig(config, false);
         runtimeFaction = initialFaction;
@@ -670,6 +674,7 @@ public sealed class UnitLogic : MonoBehaviour
             currentTarget = null;
             attackCooldown = 0f;
             targetSearchCooldown = 0f;
+            commitToCurrentTargetUntilResolved = false;
         }
     }
 
@@ -677,6 +682,7 @@ public sealed class UnitLogic : MonoBehaviour
     {
         runtimePlayerDirective = PlayerDirective.PushLine;
         currentTarget = null;
+        commitToCurrentTargetUntilResolved = false;
     }
 
     public void SetFaction(UnitFaction nextFaction)
@@ -747,6 +753,7 @@ public sealed class UnitLogic : MonoBehaviour
         currentTarget = null;
         attackCooldown = 0f;
         targetSearchCooldown = 0f;
+        commitToCurrentTargetUntilResolved = false;
         isCombatEnabled = GameFlowManager.Instance == null || GameFlowManager.Instance.CurrentState == GameState.Battle;
     }
 
@@ -859,75 +866,6 @@ public sealed class UnitLogic : MonoBehaviour
         independentAmpModifiers.Clear();
         independentReductionModifiers.Clear();
         flatReductionModifiers.Clear();
-    }
-
-    public void ResetTemporarySynergyModifiers()
-    {
-        for (int i = 0; i < temporaryTraitModifierKeys.Count; i++)
-        {
-            independentAmpModifiers.Remove(temporaryTraitModifierKeys[i]);
-        }
-
-        temporaryTraitModifierKeys.Clear();
-
-        if (temporaryArmorBonus != 0)
-        {
-            runtimeArmor = Mathf.Max(0, runtimeArmor - temporaryArmorBonus);
-            runtimeBayonetArmor = Mathf.Max(0, runtimeBayonetArmor - temporaryArmorBonus);
-            temporaryArmorBonus = 0;
-        }
-
-        if (!Mathf.Approximately(temporaryAttackSpeedMultiplier, 1f) && temporaryAttackSpeedMultiplier > 0f)
-        {
-            runtimeFireSpeed = Mathf.Max(0.01f, runtimeFireSpeed / temporaryAttackSpeedMultiplier);
-            runtimeBayonetSpeed = Mathf.Max(0.01f, runtimeBayonetSpeed / temporaryAttackSpeedMultiplier);
-            temporaryAttackSpeedMultiplier = 1f;
-        }
-
-        temporaryTraitEffectIndex = 0;
-    }
-
-    public void ApplyTraitEffect(object effect)
-    {
-        if (effect == null)
-        {
-            return;
-        }
-
-        string effectKind = ReadEffectKind(effect);
-        float value = ReadEffectValue(effect);
-        if (string.IsNullOrWhiteSpace(effectKind) || Mathf.Approximately(value, 0f))
-        {
-            return;
-        }
-
-        string normalizedKind = effectKind.Replace(" ", string.Empty).Replace("_", string.Empty).Replace("-", string.Empty).ToLowerInvariant();
-        if (normalizedKind.Contains("damage"))
-        {
-            float ampValue = value > 1f ? value - 1f : value;
-            string key = "SynergyTrait_" + GetInstanceID() + "_" + temporaryTraitEffectIndex++;
-            AddCombatModifier(CombatModifierType.IndependentAmp, key, ampValue);
-            temporaryTraitModifierKeys.Add(key);
-            return;
-        }
-
-        if (normalizedKind.Contains("armor"))
-        {
-            int armorBonus = Mathf.RoundToInt(value);
-            runtimeArmor = Mathf.Max(0, runtimeArmor + armorBonus);
-            runtimeBayonetArmor = Mathf.Max(0, runtimeBayonetArmor + armorBonus);
-            temporaryArmorBonus += armorBonus;
-            return;
-        }
-
-        if (normalizedKind.Contains("attackspeed") || normalizedKind.Contains("firerate") || normalizedKind.Contains("interval"))
-        {
-            float multiplier = value > 1f ? value : 1f + value;
-            multiplier = Mathf.Max(0.01f, multiplier);
-            runtimeFireSpeed = Mathf.Max(0.01f, runtimeFireSpeed * multiplier);
-            runtimeBayonetSpeed = Mathf.Max(0.01f, runtimeBayonetSpeed * multiplier);
-            temporaryAttackSpeedMultiplier *= multiplier;
-        }
     }
 
     public void ReceiveDamage(int incomingDamage)
@@ -1752,8 +1690,47 @@ public sealed class UnitLogic : MonoBehaviour
     private void EnterBayonetMode()
     {
         runtimeInBayonetMode = true;
+        commitToCurrentTargetUntilResolved = false;
         hasTriggeredBayonetContact = false;
         attackCooldown = 0f;
+    }
+
+    private void ExitBayonetModeIfAmmoRestored()
+    {
+        if (!runtimeInBayonetMode || runtimeCurrentAmmo <= 0)
+        {
+            return;
+        }
+
+        runtimeInBayonetMode = false;
+        hasTriggeredBayonetContact = false;
+        attackCooldown = 0f;
+        commitToCurrentTargetUntilResolved = IsValidMovementAggroTarget(currentTarget);
+    }
+
+    private bool TickCommittedTarget()
+    {
+        if (!commitToCurrentTargetUntilResolved)
+        {
+            return false;
+        }
+
+        if (!IsValidMovementAggroTarget(currentTarget))
+        {
+            commitToCurrentTargetUntilResolved = false;
+            currentTarget = null;
+            targetSearchCooldown = 0f;
+            return false;
+        }
+
+        if (Vector2.Distance(transform.position, currentTarget.transform.position) <= GetCurrentAttackRange())
+        {
+            TickAttack();
+            return true;
+        }
+
+        MoveToward(currentTarget.transform.position);
+        return true;
     }
 
     private void ApplyConfiguredUnitSprite()
@@ -1778,6 +1755,7 @@ public sealed class UnitLogic : MonoBehaviour
         targetSearchCooldown = 0f;
         currentTarget = null;
         hasTriggeredBayonetContact = false;
+        commitToCurrentTargetUntilResolved = false;
         runtimeTemporaryShield = 0;
     }
 
@@ -1786,6 +1764,7 @@ public sealed class UnitLogic : MonoBehaviour
         runtimeCurrentHp = 0;
         isCombatEnabled = false;
         currentTarget = null;
+        commitToCurrentTargetUntilResolved = false;
 
         UnitDied?.Invoke(this, attacker);
         if (runtimeCurrentHp > 0)
@@ -1924,79 +1903,6 @@ public sealed class UnitLogic : MonoBehaviour
         }
 
         return Enum.TryParse(modifierType, true, out parsedType);
-    }
-
-    private string ReadEffectKind(object effect)
-    {
-        Type type = effect.GetType();
-        object value = ReadMemberValue(type, effect, "effectType");
-        if (value == null)
-        {
-            value = ReadMemberValue(type, effect, "type");
-        }
-
-        if (value == null)
-        {
-            value = ReadMemberValue(type, effect, "statType");
-        }
-
-        if (value == null)
-        {
-            value = ReadMemberValue(type, effect, "kind");
-        }
-
-        return value != null ? value.ToString() : string.Empty;
-    }
-
-    private float ReadEffectValue(object effect)
-    {
-        Type type = effect.GetType();
-        object value = ReadMemberValue(type, effect, "value");
-        if (value == null)
-        {
-            value = ReadMemberValue(type, effect, "amount");
-        }
-
-        if (value == null)
-        {
-            value = ReadMemberValue(type, effect, "effectValue");
-        }
-
-        if (value == null)
-        {
-            value = ReadMemberValue(type, effect, "modifierValue");
-        }
-
-        if (value == null)
-        {
-            return 0f;
-        }
-
-        try
-        {
-            return Convert.ToSingle(value, System.Globalization.CultureInfo.InvariantCulture);
-        }
-        catch
-        {
-            return 0f;
-        }
-    }
-
-    private object ReadMemberValue(Type type, object instance, string memberName)
-    {
-        System.Reflection.FieldInfo field = type.GetField(memberName);
-        if (field != null)
-        {
-            return field.GetValue(instance);
-        }
-
-        System.Reflection.PropertyInfo property = type.GetProperty(memberName);
-        if (property != null && property.CanRead)
-        {
-            return property.GetValue(instance, null);
-        }
-
-        return null;
     }
 
     private bool TryConvertFloat(object value, out float result)

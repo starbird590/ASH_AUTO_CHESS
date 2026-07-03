@@ -16,7 +16,7 @@ MonoBehaviour:
   chessName: "DEBUFF-\u68CB\u5B50A\u2605\u2605"
   unitPrefab: {fileID: 0}
   unitSprite: {fileID: 21300000, guid: 8ed058a032e3cd6448e1064f87cde2e8, type: 3}
-  unionId: 
+  unionId: S_007
   faction: 0
   playerDirective: 0
   unitCost: 1

@@ -1,0 +1,23 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7eab02dc822ae334fac34b5fb1d4abf5, type: 3}
+  m_Name: N1009
+  m_EditorClassIdentifier: 
+  nodeId: N1009
+  layerIndex: 8
+  battleWaveIds:
+  - W1015
+  nextNodes:
+  - {fileID: 11400000, guid: dcc025fb4055bed4ca9901587e552517, type: 2}
+  baseReward: 5
+  victoryBonus: 3
+  defeatBonus: 2

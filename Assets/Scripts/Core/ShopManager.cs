@@ -27,9 +27,10 @@ public class ShopManager : MonoBehaviour
 
     [SerializeField] private bool buildSupplyPoolOnAwake = true;
 
-    private readonly Dictionary<string, int> unitRemainingCounts = new Dictionary<string, int>();
-    private readonly Dictionary<string, UnitLogicDataSO> unitDataByChessId = new Dictionary<string, UnitLogicDataSO>();
+    private readonly Dictionary<string, int> emptyRemainingCounts = new Dictionary<string, int>();
+    private readonly HashSet<string> pendingRetirementBlacklist = new HashSet<string>();
     private ShopManagerDataSO shopManagerData;
+    private ShopPool shopPool;
 
     [Header("Runtime Shop State")]
     [SerializeField] private int level = 1;
@@ -50,7 +51,7 @@ public class ShopManager : MonoBehaviour
     public IReadOnlyList<GameObject> ShopSlots => shopSlots;
     public IReadOnlyList<string> ShopSlotChessIds => shopSlotChessIds;
     public IReadOnlyList<bool> SoldOutSlots => soldOutSlots;
-    public IReadOnlyDictionary<string, int> UnitRemainingCounts => unitRemainingCounts;
+    public IReadOnlyDictionary<string, int> UnitRemainingCounts => shopPool != null ? shopPool.RemainingCounts : emptyRemainingCounts;
 
     public event Action<int> LevelChanged;
     public event Action<int, int> ExpChanged;
@@ -60,9 +61,8 @@ public class ShopManager : MonoBehaviour
 
     public void BuildSupplyPool()
     {
-        unitSupplyPool.Clear();
-        unitRemainingCounts.Clear();
-        unitDataByChessId.Clear();
+        ClearShopState();
+        pendingRetirementBlacklist.Clear();
 
         EnsureShopManagerDataLoaded();
         if (shopManagerData == null)
@@ -71,93 +71,28 @@ public class ShopManager : MonoBehaviour
         }
 
         List<UnitLogicDataSO> allUnitData = CollectAllUnitData();
-        HashSet<string> seenChessIds = new HashSet<string>();
-        for (int i = 0; i < allUnitData.Count; i++)
-        {
-            UnitLogicDataSO unitData = allUnitData[i];
-            if (unitData == null)
-            {
-                continue;
-            }
-
-            string chessId = ReadStringValue(unitData, "chessId", "ChessId", "chessID", "ChessID");
-            if (string.IsNullOrEmpty(chessId))
-            {
-                chessId = unitData.name;
-            }
-
-            int faction = ReadIntValue(unitData, -1, "faction", "Faction");
-            int unitTier = ReadIntValue(unitData, 0, "unitTier", "UnitTier");
-            int unitPrice = ReadIntValue(unitData, 0, "unitPrice", "UnitPrice");
-            int unitRare = ReadIntValue(unitData, 0, "unitRare", "UnitRare");
-
-            if (faction != 0 || unitTier != 1 || unitPrice <= 0 || !seenChessIds.Add(chessId))
-            {
-                continue;
-            }
-
-            int initialCount = GetInitialCardCount(unitRare);
-            unitSupplyPool.Add(chessId);
-            unitRemainingCounts[chessId] = initialCount;
-            unitDataByChessId[chessId] = unitData;
-        }
+        shopPool = new ShopPool(shopManagerData, MaxShopLevel);
+        shopPool.Build(allUnitData);
+        SyncPublicSupplyPoolView();
 
         Debug.Log("[ShopManager] Supply pool built. Unit types: " + unitSupplyPool.Count + ".");
     }
 
     public bool TryDrawUnit(string chessId)
     {
-        if (string.IsNullOrEmpty(chessId))
-        {
-            return false;
-        }
-
-        int remainingCount;
-        if (!unitRemainingCounts.TryGetValue(chessId, out remainingCount) || remainingCount <= 0)
-        {
-            return false;
-        }
-
-        unitRemainingCounts[chessId] = remainingCount - 1;
-        return true;
+        EnsureShopPoolCreated();
+        return shopPool.TryDrawUnit(chessId);
     }
 
     public void ReturnUnitToPool(string chessId)
     {
-        if (string.IsNullOrEmpty(chessId))
-        {
-            return;
-        }
-
-        int remainingCount;
-        unitRemainingCounts.TryGetValue(chessId, out remainingCount);
-        unitRemainingCounts[chessId] = Mathf.Max(0, remainingCount) + 1;
+        EnsureShopPoolCreated();
+        shopPool.ReturnUnitToPool(chessId);
     }
 
     public int GetRemainingCount(string chessId)
     {
-        int remainingCount;
-        return unitRemainingCounts.TryGetValue(chessId, out remainingCount) ? remainingCount : 0;
-    }
-
-    private int GetInitialCardCount(int unitRare)
-    {
-        if (shopManagerData == null)
-        {
-            return 0;
-        }
-
-        IReadOnlyList<ShopPoolConfig> poolConfigs = shopManagerData.PoolConfigs;
-        for (int i = 0; i < poolConfigs.Count; i++)
-        {
-            ShopPoolConfig config = poolConfigs[i];
-            if (config != null && config.unitRare == unitRare)
-            {
-                return Mathf.Max(0, config.cardCount);
-            }
-        }
-
-        return 0;
+        return shopPool != null ? shopPool.GetRemainingCount(chessId) : 0;
     }
 
     public UnitLogicDataSO GetShopSlotUnitData(int slotIndex)
@@ -174,7 +109,7 @@ public class ShopManager : MonoBehaviour
         }
 
         UnitLogicDataSO unitData;
-        return unitDataByChessId.TryGetValue(chessId, out unitData) ? unitData : null;
+        return shopPool != null && shopPool.TryGetUnitData(chessId, out unitData) ? unitData : null;
     }
 
     private void Awake()
@@ -292,15 +227,8 @@ public class ShopManager : MonoBehaviour
             return false;
         }
 
-        if (!TryDrawUnit(chessId))
-        {
-            Debug.LogWarning("<color=orange>[商店拦截]</color> 公共牌库中该单位已经被抽空: " + chessId + "。");
-            return false;
-        }
-
         if (!SpendFunds(unitData.unitPrice))
         {
-            ReturnUnitToPool(chessId);
             Debug.LogWarning("<color=orange>[商店拦截]</color> 资金账本不可用，购买被取消。");
             return false;
         }
@@ -311,7 +239,6 @@ public class ShopManager : MonoBehaviour
             : null;
         if (unit == null)
         {
-            ReturnUnitToPool(chessId);
             AddFunds(unitData.unitPrice);
             Debug.LogError("<color=red>[商店配置错误]</color> UnitDataManager 生成单位失败，已自动退款: " + chessId + "。");
             return false;
@@ -322,7 +249,6 @@ public class ShopManager : MonoBehaviour
         GameFlowManager flowManager = GameFlowManager.Instance;
         if (flowManager != null && !flowManager.RegisterPurchasedUnitFromShop(unit))
         {
-            ReturnUnitToPool(chessId);
             AddFunds(unitData.unitPrice);
             Destroy(unit.gameObject);
             gridManager.RefreshOccupancy();
@@ -347,6 +273,13 @@ public class ShopManager : MonoBehaviour
             return false;
         }
 
+        bool preserveHeldCards = isShopLocked;
+        List<int> targetSlots = GetRefreshTargetSlots(preserveHeldCards);
+        if (targetSlots.Count == 0)
+        {
+            return false;
+        }
+
         if (!CanAfford(refreshCost))
         {
             Debug.LogWarning("<color=orange>[刷新拦截]</color> 资金不足，无法刷新商店。");
@@ -359,8 +292,8 @@ public class ShopManager : MonoBehaviour
             return false;
         }
 
-        GenerateShopSlots();
-        Debug.Log("<color=cyan>[刷新成功]</color> 已花费 " + refreshCost + " 刷新 5 个货架。");
+        ExecuteShopRefresh(targetSlots, !preserveHeldCards, true);
+        Debug.Log("<color=cyan>[刷新成功]</color> 已花费 " + refreshCost + " 刷新 " + targetSlots.Count + " 个货架。");
         return true;
     }
 
@@ -375,13 +308,19 @@ public class ShopManager : MonoBehaviour
     {
         if (isShopLocked)
         {
+            List<int> targetSlots = GetRefreshTargetSlots(true);
+            if (targetSlots.Count > 0)
+            {
+                ExecuteShopRefresh(targetSlots, false, true);
+            }
+
             isShopLocked = false;
             ShopLockChanged?.Invoke(isShopLocked);
-            Debug.Log("<color=cyan>[商店锁]</color> 已保留上一轮货架，并自动解除锁定。");
+            Debug.Log("<color=cyan>[商店锁]</color> 已保留上一轮未售出货架，补齐空位并自动解除锁定。");
             return;
         }
 
-        GenerateShopSlots();
+        ExecuteShopRefresh(GetAllShopSlotIndexes(), true, true);
         Debug.Log("<color=cyan>[战后刷新]</color> 新整备阶段已自动刷新商店货架。");
     }
 
@@ -521,7 +460,9 @@ public class ShopManager : MonoBehaviour
         }
 
         AddFunds(refundAmount);
-        ReturnUnitToPool(GetPoolChessIdFromUnit(unit));
+        string retiredChessId = GetPoolChessIdFromUnit(unit);
+        ReturnUnitToPool(retiredChessId);
+        AddPendingRetirementBlacklist(retiredChessId);
         unit.ClearGridPosition();
         unit.transform.SetParent(null);
         Destroy(unit.gameObject);
@@ -860,106 +801,50 @@ public class ShopManager : MonoBehaviour
 
     private void RefreshShopFree()
     {
-        GenerateShopSlots();
+        ExecuteShopRefresh(GetAllShopSlotIndexes(), false, false);
         Debug.Log("<color=cyan>[商店初始化]</color> 初始货架已生成，当前资金 " + Funds + "。");
     }
 
-    private void GenerateShopSlots()
+    private void ExecuteShopRefresh(List<int> targetSlots, bool releaseHeldCards, bool consumePendingBlacklist)
     {
         EnsureFixedConfigArrays();
-
-        for (int i = 0; i < ShopSlotCount; i++)
+        if (targetSlots == null || targetSlots.Count == 0)
         {
-            string chessId = RollUnitChessIdForCurrentLevel();
-            shopSlotChessIds[i] = chessId;
-            shopSlots[i] = null;
-            soldOutSlots[i] = false;
+            return;
+        }
+
+        HashSet<string> refreshBlacklist = new HashSet<string>(pendingRetirementBlacklist);
+        if (consumePendingBlacklist)
+        {
+            pendingRetirementBlacklist.Clear();
+        }
+
+        for (int i = 0; i < targetSlots.Count; i++)
+        {
+            int slotIndex = targetSlots[i];
+            if (!IsValidShopSlot(slotIndex))
+            {
+                continue;
+            }
+
+            if (releaseHeldCards && IsHeldShopCard(slotIndex))
+            {
+                string releasedChessId = shopSlotChessIds[slotIndex];
+                ReturnUnitToPool(releasedChessId);
+                refreshBlacklist.Add(releasedChessId);
+            }
+
+            ClearShopSlot(slotIndex);
+        }
+
+        EnsureShopPoolCreated();
+        ShopPoolDrawResult drawResult = shopPool.DrawForShopLevel(targetSlots, level, refreshBlacklist);
+        foreach (KeyValuePair<int, string> drawnCard in drawResult.DrawnCardsBySlot)
+        {
+            AssignHeldCardToSlot(drawnCard.Key, drawnCard.Value);
         }
 
         ShopRefreshed?.Invoke();
-    }
-
-    private string RollUnitChessIdForCurrentLevel()
-    {
-        int targetTier = RollTier();
-        List<string> candidates = GetCandidatesByRare(targetTier);
-
-        if (candidates.Count == 0)
-        {
-            Debug.LogWarning("<color=orange>[抽卡警告]</color> 卡池中没有 " + targetTier + " 阶卡，本货架将保持为空。");
-            return string.Empty;
-        }
-
-        int randomIndex = UnityEngine.Random.Range(0, candidates.Count);
-        return candidates[randomIndex];
-    }
-
-    private int RollTier()
-    {
-        EnsureShopManagerDataLoaded();
-        ShopProbabilityConfig config = GetProbabilityConfigForCurrentLevel();
-        if (config == null)
-        {
-            Debug.LogWarning("<color=orange>[概率警告]</color> 找不到当前商店等级的 ShopProbability.csv 配置，默认抽 1 费卡。");
-            return 1;
-        }
-
-        float tier1 = Mathf.Max(0f, config.weightT1);
-        float tier2 = Mathf.Max(0f, config.weightT2);
-        float tier3 = Mathf.Max(0f, config.weightT3);
-        float tier4 = Mathf.Max(0f, config.weightT4);
-        float tier5 = Mathf.Max(0f, config.weightT5);
-        float total = tier1 + tier2 + tier3 + tier4 + tier5;
-
-        if (total <= 0f)
-        {
-            Debug.LogWarning("<color=orange>[概率警告]</color> 当前等级权重总和为 0，默认抽取 1 费卡。");
-            return 1;
-        }
-
-        float roll = UnityEngine.Random.Range(0f, total);
-        if (roll < tier1)
-        {
-            return 1;
-        }
-
-        if (roll < tier1 + tier2)
-        {
-            return 2;
-        }
-
-        if (roll < tier1 + tier2 + tier3)
-        {
-            return 3;
-        }
-
-        if (roll < tier1 + tier2 + tier3 + tier4)
-        {
-            return 4;
-        }
-
-        return 5;
-    }
-
-    private ShopProbabilityConfig GetProbabilityConfigForCurrentLevel()
-    {
-        if (shopManagerData == null)
-        {
-            return null;
-        }
-
-        int currentShopLevel = Mathf.Clamp(level, 1, MaxShopLevel);
-        IReadOnlyList<ShopProbabilityConfig> probabilityConfigs = shopManagerData.ProbabilityConfigs;
-        for (int i = 0; i < probabilityConfigs.Count; i++)
-        {
-            ShopProbabilityConfig config = probabilityConfigs[i];
-            if (config != null && config.shopLevel == currentShopLevel)
-            {
-                return config;
-            }
-        }
-
-        return null;
     }
 
     private void EnsureShopManagerDataLoaded()
@@ -972,26 +857,108 @@ public class ShopManager : MonoBehaviour
         shopManagerData = Resources.Load<ShopManagerDataSO>("Units/DataAssets/ShopManagerData");
     }
 
-    private List<string> GetCandidatesByRare(int targetRare)
+    private void EnsureShopPoolCreated()
     {
-        List<string> candidates = new List<string>();
-        for (int i = 0; i < unitSupplyPool.Count; i++)
+        if (shopPool != null)
         {
-            string chessId = unitSupplyPool[i];
-            UnitLogicDataSO unitData;
-            if (string.IsNullOrEmpty(chessId)
-                || !unitDataByChessId.TryGetValue(chessId, out unitData)
-                || unitData == null
-                || unitData.unitRare != targetRare
-                || GetRemainingCount(chessId) <= 0)
-            {
-                continue;
-            }
-
-            candidates.Add(chessId);
+            return;
         }
 
-        return candidates;
+        EnsureShopManagerDataLoaded();
+        shopPool = new ShopPool(shopManagerData, MaxShopLevel);
+    }
+
+    private void SyncPublicSupplyPoolView()
+    {
+        unitSupplyPool.Clear();
+        if (shopPool == null)
+        {
+            return;
+        }
+
+        for (int i = 0; i < shopPool.UnitIds.Count; i++)
+        {
+            unitSupplyPool.Add(shopPool.UnitIds[i]);
+        }
+    }
+
+    private List<int> GetAllShopSlotIndexes()
+    {
+        List<int> targetSlots = new List<int>(ShopSlotCount);
+        for (int i = 0; i < ShopSlotCount; i++)
+        {
+            targetSlots.Add(i);
+        }
+
+        return targetSlots;
+    }
+
+    private List<int> GetRefreshTargetSlots(bool preserveHeldCards)
+    {
+        EnsureFixedConfigArrays();
+        if (!preserveHeldCards)
+        {
+            return GetAllShopSlotIndexes();
+        }
+
+        List<int> targetSlots = new List<int>();
+        for (int i = 0; i < ShopSlotCount; i++)
+        {
+            if (!IsHeldShopCard(i))
+            {
+                targetSlots.Add(i);
+            }
+        }
+
+        return targetSlots;
+    }
+
+    private bool IsHeldShopCard(int slotIndex)
+    {
+        return IsValidShopSlot(slotIndex)
+            && !soldOutSlots[slotIndex]
+            && !string.IsNullOrEmpty(shopSlotChessIds[slotIndex]);
+    }
+
+    private void AssignHeldCardToSlot(int slotIndex, string chessId)
+    {
+        if (!IsValidShopSlot(slotIndex))
+        {
+            return;
+        }
+
+        shopSlotChessIds[slotIndex] = chessId;
+        shopSlots[slotIndex] = null;
+        soldOutSlots[slotIndex] = false;
+    }
+
+    private void ClearShopSlot(int slotIndex)
+    {
+        if (!IsValidShopSlot(slotIndex))
+        {
+            return;
+        }
+
+        shopSlotChessIds[slotIndex] = string.Empty;
+        shopSlots[slotIndex] = null;
+        soldOutSlots[slotIndex] = false;
+    }
+
+    private void ClearShopState()
+    {
+        EnsureRuntimeSlots();
+        for (int i = 0; i < ShopSlotCount; i++)
+        {
+            ClearShopSlot(i);
+        }
+    }
+
+    private void AddPendingRetirementBlacklist(string chessId)
+    {
+        if (!string.IsNullOrEmpty(chessId))
+        {
+            pendingRetirementBlacklist.Add(chessId);
+        }
     }
 
     private bool IsValidShopSlot(int slotIndex)
@@ -1033,7 +1000,7 @@ public class ShopManager : MonoBehaviour
         }
 
         string chessId = unit.unitDataConfig.chessId.Trim();
-        return unitRemainingCounts.ContainsKey(chessId) ? chessId : string.Empty;
+        return shopPool != null && shopPool.ContainsUnit(chessId) ? chessId : string.Empty;
     }
 
     private int GetCurrentUpgradeExpRequirement()

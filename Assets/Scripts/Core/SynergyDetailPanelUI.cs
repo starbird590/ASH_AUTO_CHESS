@@ -9,6 +9,8 @@ public class SynergyDetailPanelUI : MonoBehaviour
     [Header("Text")]
     public Text titleText;
     public Text bodyText;
+    public Color activeTierTextColor = Color.white;
+    public Color inactiveTierTextColor = new Color(0.65f, 0.65f, 0.65f, 0.55f);
 
     [Header("Unit Icons")]
     public SynergyDetailUnitIconUI unitIconPrefab;
@@ -74,6 +76,7 @@ public class SynergyDetailPanelUI : MonoBehaviour
 
         if (bodyText != null)
         {
+            bodyText.supportRichText = true;
             bodyText.text = BuildDetailText(displayModel);
         }
     }
@@ -210,11 +213,13 @@ public class SynergyDetailPanelUI : MonoBehaviour
                     continue;
                 }
 
-                builder.Append(Mathf.Max(1, tier.unionCounts));
-                builder.Append(": ");
-                builder.Append(string.IsNullOrWhiteSpace(tier.levelDescription)
-                    ? string.Empty
-                    : tier.levelDescription.Trim());
+                string tierText = Mathf.Max(1, tier.unionCounts)
+                    + ": "
+                    + (string.IsNullOrWhiteSpace(tier.levelDescription)
+                        ? string.Empty
+                        : tier.levelDescription.Trim());
+                bool tierActive = i <= displayModel.ActiveTierIndex;
+                builder.Append(Colorize(tierText, tierActive ? activeTierTextColor : inactiveTierTextColor));
 
                 if (i < tiers.Length - 1)
                 {
@@ -224,6 +229,11 @@ public class SynergyDetailPanelUI : MonoBehaviour
         }
 
         return builder.ToString();
+    }
+
+    private static string Colorize(string text, Color color)
+    {
+        return "<color=#" + ColorUtility.ToHtmlStringRGBA(color) + ">" + text + "</color>";
     }
 
     private static bool IsBetterRepresentative(UnitLogicDataSO candidate, UnitLogicDataSO current)

@@ -7,6 +7,7 @@ Runtime behavior:
 - `SynergyItemUI` detects a long press on one trait row.
 - `SynergyListUI` passes the selected `TraitSynergyDisplayModel` to the detail view.
 - The popup text includes the trait `UnionDes` and every tier `LevelDes`.
+- Active tier text is highlighted, while inactive tier text stays dim. This applies to both the compact trait row thresholds and the detail panel tier descriptions.
 - The popup uses a fixed width chosen in Unity and an adaptive height driven by Unity layout components.
 - Code does not own visual styling such as font size, text color, panel size, padding, background, or scroll behavior.
 - Code positions the popup by moving the panel pivot to the long-press pointer position. With pivot `(0, 1)`, this means the panel's top-left corner matches the pointer point.

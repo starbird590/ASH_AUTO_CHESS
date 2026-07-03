@@ -688,7 +688,7 @@ public class GameFlowManager : MonoBehaviour
 
         if (SynergyManager.Instance != null)
         {
-            SynergyManager.Instance.RefreshAndApplySynergies();
+            SynergyManager.Instance.RecalculateSynergies();
         }
 
         foreach (UnitLogic unit in playerUnits)
@@ -713,11 +713,6 @@ public class GameFlowManager : MonoBehaviour
         if (SkillRuntimeManager.HasInstance)
         {
             SkillRuntimeManager.Instance.HandleBattleEnded();
-        }
-
-        if (SynergyManager.Instance != null)
-        {
-            SynergyManager.Instance.ClearAllSynergyEffects();
         }
 
         CleanupNullPlayerUnitReferences();
@@ -757,14 +752,7 @@ public class GameFlowManager : MonoBehaviour
 
         if (SynergyManager.Instance != null)
         {
-            if (currentState == GameState.Battle)
-            {
-                SynergyManager.Instance.RefreshAndApplySynergies();
-            }
-            else
-            {
-                SynergyManager.Instance.RecalculateSynergies();
-            }
+            SynergyManager.Instance.RecalculateSynergies();
         }
     }
 

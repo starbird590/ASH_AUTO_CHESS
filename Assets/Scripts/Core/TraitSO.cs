@@ -3,14 +3,6 @@ using System.Collections.Generic;
 using UnityEngine;
 
 [Serializable]
-public class TraitEffect
-{
-    public float damageBonusPercent;
-    public int armorBonus;
-    public float attackIntervalReduction;
-}
-
-[Serializable]
 public class TraitTierConfig
 {
     public string unionChildId;
@@ -42,12 +34,6 @@ public class TraitSO : ScriptableObject
 
     [Header("Table-Driven Tiers")]
     public TraitTierConfig[] tiers = new TraitTierConfig[0];
-
-    [Header("Legacy Tier Thresholds")]
-    public int[] thresholds = new int[] { 2, 4, 6 };
-
-    [Header("Legacy Direct Effects")]
-    public TraitEffect[] tierEffects = new TraitEffect[3];
 
     public string traitId
     {
@@ -81,21 +67,7 @@ public class TraitSO : ScriptableObject
             return activeTier;
         }
 
-        if (thresholds == null || thresholds.Length == 0)
-        {
-            return -1;
-        }
-
-        int legacyActiveTier = -1;
-        for (int i = 0; i < thresholds.Length; i++)
-        {
-            if (unitCount >= thresholds[i])
-            {
-                legacyActiveTier = i;
-            }
-        }
-
-        return legacyActiveTier;
+        return -1;
     }
 
     public TraitTierConfig GetTierForCount(int unitCount)
@@ -107,17 +79,6 @@ public class TraitSO : ScriptableObject
         }
 
         return tiers[tierIndex];
-    }
-
-    public TraitEffect GetEffectForCount(int unitCount)
-    {
-        int tierIndex = GetActiveTierIndex(unitCount);
-        if (tierIndex < 0 || tierEffects == null || tierIndex >= tierEffects.Length)
-        {
-            return null;
-        }
-
-        return tierEffects[tierIndex];
     }
 
     public int GetNextDisplayThreshold(int unitCount)
@@ -141,18 +102,18 @@ public class TraitSO : ScriptableObject
 
     public int[] GetDisplayThresholds()
     {
-        if (tiers != null && tiers.Length > 0)
+        if (tiers == null || tiers.Length == 0)
         {
-            int[] tierThresholds = new int[tiers.Length];
-            for (int i = 0; i < tiers.Length; i++)
-            {
-                tierThresholds[i] = tiers[i] != null ? Mathf.Max(1, tiers[i].unionCounts) : 1;
-            }
-
-            return tierThresholds;
+            return new int[0];
         }
 
-        return thresholds;
+        int[] tierThresholds = new int[tiers.Length];
+        for (int i = 0; i < tiers.Length; i++)
+        {
+            tierThresholds[i] = tiers[i] != null ? Mathf.Max(1, tiers[i].unionCounts) : 1;
+        }
+
+        return tierThresholds;
     }
 
     public List<string> GetActiveTierSkillIds(int unitCount)
@@ -199,8 +160,6 @@ public class TraitSO : ScriptableObject
         unionId = CleanCell(unionId);
         traitName = CleanCell(traitName);
         SanitizeTiers();
-        SanitizeLegacyThresholds();
-        SanitizeLegacyEffects();
     }
 
     private void SanitizeTiers()
@@ -229,41 +188,6 @@ public class TraitSO : ScriptableObject
             int rightCount = right != null ? right.unionCounts : 0;
             return leftCount.CompareTo(rightCount);
         });
-
-        thresholds = GetDisplayThresholds();
-    }
-
-    private void SanitizeLegacyThresholds()
-    {
-        if (thresholds == null)
-        {
-            thresholds = new int[0];
-            return;
-        }
-
-        for (int i = 0; i < thresholds.Length; i++)
-        {
-            thresholds[i] = Mathf.Max(1, thresholds[i]);
-        }
-    }
-
-    private void SanitizeLegacyEffects()
-    {
-        if (tierEffects == null)
-        {
-            return;
-        }
-
-        for (int i = 0; i < tierEffects.Length; i++)
-        {
-            if (tierEffects[i] == null)
-            {
-                tierEffects[i] = new TraitEffect();
-            }
-
-            tierEffects[i].armorBonus = Mathf.Max(0, tierEffects[i].armorBonus);
-            tierEffects[i].attackIntervalReduction = Mathf.Max(0f, tierEffects[i].attackIntervalReduction);
-        }
     }
 
     private static string JoinSkillIds(List<string> skillIds)

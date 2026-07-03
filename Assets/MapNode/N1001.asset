@@ -20,6 +20,6 @@ MonoBehaviour:
   - W1003
   nextNodes:
   - {fileID: 11400000, guid: 863fc4754b80b004186ec3d6073a7796, type: 2}
-  baseReward: 10
-  victoryBonus: 5
-  defeatBonus: 3
+  baseReward: 5
+  victoryBonus: 3
+  defeatBonus: 2

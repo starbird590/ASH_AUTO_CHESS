@@ -28,6 +28,8 @@ public class SynergyItemUI : MonoBehaviour, IPointerDownHandler, IPointerUpHandl
     public Color activeCountColor = new Color(0.35f, 1f, 0.35f, 1f);
     public Color inactiveBackgroundColor = new Color(0.18f, 0.18f, 0.18f, 0.45f);
     public Color activeBackgroundColor = Color.white;
+    public Color activeTierTextColor = new Color(0.35f, 1f, 0.35f, 1f);
+    public Color inactiveTierTextColor = new Color(0.65f, 0.65f, 0.65f, 0.55f);
 
     private SynergyListUI owner;
     private TraitSynergyDisplayModel currentDisplayModel;
@@ -87,21 +89,23 @@ public class SynergyItemUI : MonoBehaviour, IPointerDownHandler, IPointerUpHandl
 
         if (countText != null)
         {
-            // 1. 动态将 thresholds 整型数组（例如 [2, 4, 6]）转换为 "2 / 4 / 6" 的字符串链条
+            // Build the tier milestone text, for example "2 / 4 / 6".
              string milestoneChain = "";
              if (displayThresholds != null && displayThresholds.Length > 0)
                 {
                 string[] tempArray = new string[displayThresholds.Length];
                 for (int i = 0; i < displayThresholds.Length; i++)
                     {
-                         tempArray[i] = displayThresholds[i].ToString();
+                         bool tierActive = i <= activeTier;
+                         tempArray[i] = Colorize(displayThresholds[i].ToString(), tierActive ? activeTierTextColor : inactiveTierTextColor);
                     }
                 milestoneChain = string.Join(" / ", tempArray);
                 }
 
             // 2. 【核心优化】：完美对齐金铲铲排版，显示为： "当前人数   2 / 4 / 6"
-            countText.text = safeCount + "   " + milestoneChain;
-            countText.color = isActive ? activeCountColor : inactiveTextColor;
+            countText.supportRichText = true;
+            countText.text = Colorize(safeCount.ToString(), isActive ? activeCountColor : inactiveTextColor) + "   " + milestoneChain;
+            countText.color = Color.white;
         }
 
         if (backgroundImage != null)
@@ -109,6 +113,11 @@ public class SynergyItemUI : MonoBehaviour, IPointerDownHandler, IPointerUpHandl
             backgroundImage.sprite = isActive ? GetBackgroundForTier(activeTier) : null;
             backgroundImage.color = isActive ? activeBackgroundColor : inactiveBackgroundColor;
         }
+    }
+
+    private static string Colorize(string text, Color color)
+    {
+        return "<color=#" + ColorUtility.ToHtmlStringRGBA(color) + ">" + text + "</color>";
     }
 
     public void OnPointerDown(PointerEventData eventData)

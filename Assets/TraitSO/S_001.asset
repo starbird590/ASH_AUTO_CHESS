@@ -20,19 +20,12 @@ MonoBehaviour:
   - unionChildId: S_00101
     unionCounts: 1
     levelDescription: "\u4F1A\u4E3A\u8F7B\u5766\u5E2E\u5355\u4F4D\u989D\u5916\u63D0\u4F9B10\u70B9\u62A4\u7532"
-    skillIds: S10000;S10001
+    skillIds: S00100;S00101
   - unionChildId: S_00102
     unionCounts: 2
     levelDescription: "\u4F1A\u4E3A\u8F7B\u5766\u5E2E\u5355\u4F4D\u989D\u5916\u63D0\u4F9B15\u70B9\u62A4\u7532"
-    skillIds: S10000;S10002
-  thresholds: 0100000002000000
-  tierEffects:
-  - damageBonusPercent: 0
-    armorBonus: 0
-    attackIntervalReduction: 0
-  - damageBonusPercent: 0
-    armorBonus: 0
-    attackIntervalReduction: 0
-  - damageBonusPercent: 0
-    armorBonus: 0
-    attackIntervalReduction: 0
+    skillIds: S00100;S00102
+  - unionChildId: S_00103
+    unionCounts: 3
+    levelDescription: "\u4F1A\u4E3A\u8F7B\u5766\u5E2E\u5355\u4F4D\u989D\u5916\u63D0\u4F9B20\u70B9\u62A4\u7532"
+    skillIds: S00100;S00103

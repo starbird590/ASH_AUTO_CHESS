@@ -112,21 +112,17 @@ CSV 字段会导入到 `UnitLogicDataSO`，运行时再灌进 `UnitLogic` 的同
 | 字段 | 含义 | 公式/规则 |
 | --- | --- | --- |
 | `traitName` | 羁绊名 | UI 显示和匹配辅助 |
-| `thresholds` | 门槛数组 | 默认 `[2,4,6]`，有效档位取“已达到的最高下标” |
-| `tierEffects` | 每档效果数组 | 下标应和 `thresholds` 对齐 |
-| `damageBonusPercent` | 伤害增幅 | 当前资产字段存在 |
-| `armorBonus` | 护甲加成 | 当前资产字段存在 |
-| `attackIntervalReduction` | 攻击间隔缩短 | 当前资产字段存在 |
+| `tiers` | 羁绊档位数组 | 来自 `TraitTier.csv`，按 `unionCounts` 从低到高排序 |
+| `unionCounts` | 档位门槛 | 当前羁绊人数达到该值时激活对应档位 |
+| `skillIds` | 档位技能 ID | 羁绊档位唯一的战斗效果来源；空值只激活展示，不产生战斗效果 |
 | `currentTraitCounts` | 当前羁绊人数账本 | 只统计战场上的我方存活单位，同名兵种去重 |
 
 当前已有羁绊资产示例：
 
-| 羁绊 | 门槛 | 当前配置 |
+| 羁绊 | 门槛 | 当前配置来源 |
 | --- | --- | --- |
-| `重装甲` | `2 / 4 / 6` | `armorBonus = 2 / 4 / 6` |
-| `黑十字帝国学联` | `1 / 2 / 3` | `damageBonusPercent = 20 / 40 / 60` |
-
-注意：当前 `SynergyManager` 会把 `TraitEffect` 交给 `UnitLogic.ApplyTraitEffect(object effect)`，但 `ApplyTraitEffect` 是按 `effectType/type/statType/kind` 和 `value/amount/effectValue/modifierValue` 这种通用字段名读取的。现有 `TraitEffect` 字段名是 `damageBonusPercent / armorBonus / attackIntervalReduction`，按现在代码看，实际战斗加成有可能没有成功读取，需要单独修。
+| `重装甲` | `2 / 4 / 6` | `TraitTier.csv` 的 `SkillID` |
+| `黑十字帝国学联` | `1 / 2 / 3` | `TraitTier.csv` 的 `SkillID` |
 
 ## 经济和商店字段
 
@@ -316,5 +312,4 @@ CSV 字段会导入到 `UnitLogicDataSO`，运行时再灌进 `UnitLogic` 的同
 
 1. `FireRate` 和 `FireSpeed` 的实际职责容易混：远程开火冷却当前用 `fireRate`，子弹速度用 `fireSpeed`，但羁绊攻速逻辑改的是 `fireSpeed` 和 `bayonetSpeed`。
 2. `DamageAoe` 字段已经在表和数据资产里，但核心战斗流程目前没有看到 AOE 伤害结算。
-3. 羁绊资产的 `damageBonusPercent / armorBonus / attackIntervalReduction` 与 `UnitLogic.ApplyTraitEffect` 的通用反射读取方式不匹配，实际 Buff 生效需要修一下。
-4. 退役有两个入口两套公式：`ShopManager.RetireUnit` 是按当前血量比例退钱，`GameFlowManager.TryRetireUnit` 是固定 50% 退钱。当前测试 UI 调的是 ShopManager 入口。
+3. 退役有两个入口两套公式：`ShopManager.RetireUnit` 是按当前血量比例退钱，`GameFlowManager.TryRetireUnit` 是固定 50% 退钱。当前测试 UI 调的是 ShopManager 入口。

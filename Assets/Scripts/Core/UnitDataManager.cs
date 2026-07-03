@@ -128,6 +128,43 @@ public class UnitDataManager : MonoBehaviour
         return false;
     }
 
+    public string GetUnitTraitDisplayNames(UnitLogicDataSO unitData)
+    {
+        if (unitData == null || string.IsNullOrWhiteSpace(unitData.unionId))
+        {
+            return "无";
+        }
+
+        if (traitDict.Count == 0)
+        {
+            InitializeData();
+        }
+
+        List<string> displayNames = new List<string>();
+        string[] ids = unitData.unionId.Split(TraitIdSeparators, StringSplitOptions.RemoveEmptyEntries);
+        for (int i = 0; i < ids.Length; i++)
+        {
+            string id = ids[i].Trim();
+            if (string.IsNullOrEmpty(id))
+            {
+                continue;
+            }
+
+            string displayName = id;
+            if (traitDict.TryGetValue(id, out TraitSO trait) && trait != null)
+            {
+                displayName = string.IsNullOrWhiteSpace(trait.traitName) ? trait.name : trait.traitName;
+            }
+
+            if (!displayNames.Contains(displayName))
+            {
+                displayNames.Add(displayName);
+            }
+        }
+
+        return displayNames.Count > 0 ? string.Join(" / ", displayNames.ToArray()) : "无";
+    }
+
     private void LoadUnitDataAssets()
     {
         UnitLogicDataSO[] unitAssets = Resources.LoadAll<UnitLogicDataSO>("Units/DataAssets");

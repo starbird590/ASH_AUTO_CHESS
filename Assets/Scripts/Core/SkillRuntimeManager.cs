@@ -85,6 +85,7 @@ public sealed class SkillRuntimeManager : MonoBehaviour
     private readonly List<ActiveShield> activeShields = new List<ActiveShield>();
     private readonly HashSet<string> warnedMissingSkillIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> warnedUnsupportedEffects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> warnedTraitTiersWithoutSkill = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     private bool definitionsLoaded;
     private bool battleActive;
@@ -160,6 +161,7 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         summonedUnits.Clear();
         warnedMissingSkillIds.Clear();
         warnedUnsupportedEffects.Clear();
+        warnedTraitTiersWithoutSkill.Clear();
         EnsureDefinitionsLoaded();
         battleActive = true;
 
@@ -409,6 +411,12 @@ public sealed class SkillRuntimeManager : MonoBehaviour
 
         UnitLogicDataSO unitData = unit.unitDataConfig;
         List<string> ids = SplitTopLevel(unitData.skillIds);
+        List<string> bayonetSkillIds = SplitTopLevel(unitData.bayonetId);
+        for (int i = 0; i < bayonetSkillIds.Count; i++)
+        {
+            ids.Add(bayonetSkillIds[i]);
+        }
+
         for (int i = 0; i < ids.Count; i++)
         {
             string skillId = ids[i].Trim();
@@ -579,6 +587,7 @@ public sealed class SkillRuntimeManager : MonoBehaviour
             ActiveTraitTierModel activeTier = activeTiers[i];
             if (activeTier == null || activeTier.SkillIds == null || activeTier.SkillIds.Count == 0)
             {
+                WarnTraitTierWithoutSkillOnce(activeTier);
                 continue;
             }
 
@@ -789,6 +798,17 @@ public sealed class SkillRuntimeManager : MonoBehaviour
             ? activeTier.Trait.traitName
             : activeTier.Trait.name;
         return traitName + " tier " + activeTier.UnitCount;
+    }
+
+    private void WarnTraitTierWithoutSkillOnce(ActiveTraitTierModel activeTier)
+    {
+        string context = GetTraitTierWarningContext(activeTier);
+        if (!warnedTraitTiersWithoutSkill.Add(context))
+        {
+            return;
+        }
+
+        Debug.LogWarning("[SkillRuntime] Active " + context + " has no SkillID and will not produce a battle effect.");
     }
 
     private void InvokeSkill(SkillDefinition skill, UnitLogic source, UnitLogic eventTarget)

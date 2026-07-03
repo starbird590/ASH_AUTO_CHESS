@@ -363,7 +363,6 @@ public static class TraitCSVImporter
         trait.description = record.UnionDes;
         trait.icon = LoadTraitIcon(record.UnionIcon);
         trait.tiers = BuildTierConfigs(tierRecords);
-        trait.thresholds = BuildThresholds(trait.tiers);
     }
 
     private static TraitTierConfig[] BuildTierConfigs(List<TraitTierRecord> tierRecords)
@@ -388,22 +387,6 @@ public static class TraitCSVImporter
 
         Array.Sort(tiers, (left, right) => left.unionCounts.CompareTo(right.unionCounts));
         return tiers;
-    }
-
-    private static int[] BuildThresholds(TraitTierConfig[] tiers)
-    {
-        if (tiers == null || tiers.Length == 0)
-        {
-            return new int[0];
-        }
-
-        int[] thresholds = new int[tiers.Length];
-        for (int i = 0; i < tiers.Length; i++)
-        {
-            thresholds[i] = Mathf.Max(1, tiers[i].unionCounts);
-        }
-
-        return thresholds;
     }
 
     private static List<TraitTierRecord> GetTierList(Dictionary<string, List<TraitTierRecord>> tiersByUnionId, string unionId)

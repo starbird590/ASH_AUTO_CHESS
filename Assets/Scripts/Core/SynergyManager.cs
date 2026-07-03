@@ -98,7 +98,6 @@ public class SynergyManager : MonoBehaviour
 
     private readonly Dictionary<TraitSO, int> currentTraitCounts = new Dictionary<TraitSO, int>();
     private readonly Dictionary<TraitSO, List<UnitLogic>> currentTraitUnits = new Dictionary<TraitSO, List<UnitLogic>>();
-    private readonly Dictionary<TraitSO, TraitEffect> activeTraitEffects = new Dictionary<TraitSO, TraitEffect>();
     private readonly List<TraitSynergyDisplayModel> traitDisplayModels = new List<TraitSynergyDisplayModel>();
     private readonly List<ActiveTraitTierModel> activeTraitTiers = new List<ActiveTraitTierModel>();
     private readonly List<UnitLogic> scratchUnits = new List<UnitLogic>();
@@ -138,21 +137,6 @@ public class SynergyManager : MonoBehaviour
         BuildTraitLedger();
         BuildSynergyModels();
         PublishSynergyUpdated();
-    }
-
-    public void RefreshAndApplySynergies()
-    {
-        ClearRuntimeEffects(false);
-        BuildTraitLedger();
-        BuildSynergyModels();
-        BuildActiveTraitEffects();
-        ApplyActiveTraitEffects();
-        PublishSynergyUpdated();
-    }
-
-    public void ClearAllSynergyEffects()
-    {
-        ClearRuntimeEffects(true);
     }
 
     public bool IsTraitUnitIdentityCounted(TraitSO trait, string identityKey)
@@ -271,71 +255,6 @@ public class SynergyManager : MonoBehaviour
         }
 
         return new List<UnitLogic>();
-    }
-
-    private void BuildActiveTraitEffects()
-    {
-        activeTraitEffects.Clear();
-        foreach (KeyValuePair<TraitSO, int> pair in currentTraitCounts)
-        {
-            if (pair.Key == null || pair.Value <= 0)
-            {
-                continue;
-            }
-
-            TraitEffect effect = pair.Key.GetEffectForCount(pair.Value);
-            if (effect != null)
-            {
-                activeTraitEffects[pair.Key] = effect;
-            }
-        }
-    }
-
-    private void ApplyActiveTraitEffects()
-    {
-        CollectPlayerBattlefieldUnits(scratchUnits);
-        for (int i = 0; i < scratchUnits.Count; i++)
-        {
-            UnitLogic unit = scratchUnits[i];
-            if (unit == null)
-            {
-                continue;
-            }
-
-            IReadOnlyList<TraitSO> traits = unit.RuntimeTraits;
-            for (int traitIndex = 0; traitIndex < traits.Count; traitIndex++)
-            {
-                TraitSO trait = traits[traitIndex];
-                TraitEffect effect;
-                if (trait != null && activeTraitEffects.TryGetValue(trait, out effect))
-                {
-                    unit.ApplyTraitEffect(effect);
-                }
-            }
-        }
-    }
-
-    private void ClearRuntimeEffects(bool clearLedger)
-    {
-        IReadOnlyList<UnitLogic> activeUnits = UnitLogic.ActiveUnits;
-        for (int i = 0; i < activeUnits.Count; i++)
-        {
-            UnitLogic unit = activeUnits[i];
-            if (unit != null)
-            {
-                unit.ResetTemporarySynergyModifiers();
-            }
-        }
-
-        activeTraitEffects.Clear();
-        if (clearLedger)
-        {
-            currentTraitCounts.Clear();
-            currentTraitUnits.Clear();
-            traitDisplayModels.Clear();
-            activeTraitTiers.Clear();
-            PublishSynergyUpdated();
-        }
     }
 
     private void CollectPlayerBattlefieldUnits(List<UnitLogic> result)

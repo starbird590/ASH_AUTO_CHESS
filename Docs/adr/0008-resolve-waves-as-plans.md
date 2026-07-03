@@ -1,0 +1,3 @@
+# Resolve waves as plans
+
+Enemy waves are resolved into a single `WavePlan` when deployment preview starts, and both deployment warnings and battle spawning consume that same plan. `WavePlanResolver` owns conversion from `WaveNode.csv` or Inspector fallback data into executable spawn data, while `EnemySpawnManager` only executes the plan; when CSV wave rows exist, CSV is the only wave source and Inspector data is used only if no CSV wave rows are loaded. Hive periodic spawns are wave reinforcements, not summoned units, so they remain part of the enemy wave lifecycle and do not use the skill summon runtime.
