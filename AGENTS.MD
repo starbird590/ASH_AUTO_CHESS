@@ -34,7 +34,7 @@
 - `Assets/Prefab/UI`：UI Prefab，例如 `SynergyItem_Prefab.prefab`、`Layer.prefab`。
 - `Assets/Resources/Units/DataAssets`：单位与商店数据资产，包含大量 `UnitLogicDataSO` 和 `ShopManagerData.asset`。
 - `Assets/Resources/Units/Icons`：单位图标资源，CSV 导入器会尝试按名字自动绑定。
-- `Assets/TraitSO`：羁绊 ScriptableObject 资产，例如黑十字帝国学联、重装甲。
+- `Assets/Resources/TraitSO`：羁绊 ScriptableObject 资产，例如黑十字帝国学联、重装甲；放在 Resources 下是为了打包后运行时能加载。
 - `Assets/MapNode`：地图节点 ScriptableObject 资产，例如 `N1001.asset`、`N1002.asset`。
 - `Assets/Data`：策划 CSV 表的默认目录，代码会寻找 `PlayerUnits.csv`、`EnemyUnits.csv`、`MapNode.csv`、`WaveNode.csv`、`ShopPool.csv`、`ShopProbability.csv`。
 - `ProjectSettings`：Unity 项目设置。
@@ -296,7 +296,7 @@ Unity 配置重点：
 - `SynergyManager.cs`
 - `SynergyListUI.cs`
 - `SynergyItemUI.cs`
-- `Assets/TraitSO/*.asset`
+- `Assets/Resources/TraitSO/*.asset`
 
 核心理解：
 

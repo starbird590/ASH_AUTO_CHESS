@@ -6,6 +6,9 @@ public class ShopSlotUI : MonoBehaviour
     [Header("Shop Slot")]
     [SerializeField] private int slotIndex = 0;
 
+    [Header("Detail Panel")]
+    [SerializeField] private UnitDetailPanelUI detailPanel;
+
     private Text buttonText;
 
     private void Awake()
@@ -60,6 +63,27 @@ public class ShopSlotUI : MonoBehaviour
             + displayName + "\n"
             + "羁绊: " + traitNames + "\n"
             + "Price: " + unitData.unitPrice + " (Pop: " + unitData.unitCost + ")";
+    }
+
+    public void ShowUnitDetails()
+    {
+        UnitLogicDataSO unitData = ShopManager.Instance != null
+            ? ShopManager.Instance.GetShopSlotUnitData(slotIndex)
+            : null;
+
+        UnitDetailPanelUI panel = detailPanel != null ? detailPanel : UnitDetailPanelUI.ResolveInstance();
+        if (panel == null)
+        {
+            return;
+        }
+
+        if (unitData == null)
+        {
+            panel.Hide();
+            return;
+        }
+
+        panel.Show(unitData);
     }
 
     private void Update()

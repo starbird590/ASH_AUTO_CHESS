@@ -9,7 +9,7 @@ public static class TraitCSVImporter
 {
     public const string TraitCsvPath = "Assets/Data/Trait.csv";
     public const string TraitTierCsvPath = "Assets/Data/TraitTier.csv";
-    public const string OutputFolder = "Assets/TraitSO";
+    public const string OutputFolder = "Assets/Resources/TraitSO";
     public const string TraitIconFolder = "Assets/Resources/Traits/Icons";
 
     private static readonly string[] TraitFields =

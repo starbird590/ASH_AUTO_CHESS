@@ -34,7 +34,7 @@ Unity 实际读取或导入的文件建议落在 `Assets/Data`：
 
 ## 导入与资产
 
-导入后继续生成或更新 `TraitSO` 资产，路径使用 `Assets/TraitSO`。这样 Unity Inspector 里仍然可以看见每个羁绊，只是数据由表自动灌入。
+导入后继续生成或更新 `TraitSO` 资产，路径使用 `Assets/Resources/TraitSO`。这样 Unity Inspector 里仍然可以看见每个羁绊，并且打包后运行时可以通过 `Resources.LoadAll<TraitSO>("TraitSO")` 加载。
 
 `TraitSO` 继续作为运行时羁绊数据载体。后续应扩展它来保存 `UnionId`、`UnionDes`、档位列表和档位 `SkillID`，不要新建一套平行的羁绊资产系统。
 
@@ -46,7 +46,7 @@ Unity 实际读取或导入的文件建议落在 `Assets/Data`：
 
 子羁绊表里写了不存在的 `SkillID` 时，导入或进入战斗时应警告，但不阻止羁绊激活；缺失技能不执行。
 
-新增 `TraitCSVImporter`，读取 `Trait.csv` 和 `TraitTier.csv`，生成或更新 `Assets/TraitSO/*.asset`。
+新增 `TraitCSVImporter`，读取 `Trait.csv` 和 `TraitTier.csv`，生成或更新 `Assets/Resources/TraitSO/*.asset`。
 
 ## 激活规则
 

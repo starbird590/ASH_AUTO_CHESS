@@ -1,15 +1,19 @@
 using UnityEngine;
+using UnityEngine.EventSystems;
 
 /// <summary>
 /// 双容器单位拖拽交互。
 /// 使用 Unity 2D 的 OnMouseDown / OnMouseDrag / OnMouseUp，天然兼容鼠标点击与移动端触屏点击。
 /// </summary>
 [RequireComponent(typeof(UnitLogic))]
-public class UnitDragHandler : MonoBehaviour
+public class UnitDragHandler : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDragHandler
 {
     [Header("Drag Settings")]
     [SerializeField] private int dragSortingOrderBoost = 1000;
     [SerializeField] private float reserveYOffsetTolerance = 0.5f;
+    [SerializeField] private float fingerOffsetInGridCells = 1f;
+    [SerializeField] private Color validDropPreviewColor = new Color(0.25f, 0.95f, 0.45f, 0.35f);
+    [SerializeField] private float dropPreviewScale = 0.88f;
 
     private UnitLogic unitLogic;
     private SpriteRenderer spriteRenderer;
@@ -17,16 +21,28 @@ public class UnitDragHandler : MonoBehaviour
     private Vector3 originalLocalPosition;
     private int originalSortingOrder;
     private float originalWorldZ;
+    private Vector3 latestPointerWorldPosition;
+    private Camera mainCamera;
+    private GameObject dropPreviewObject;
+    private SpriteRenderer dropPreviewRenderer;
     private bool isDragging;
+
+    private static Sprite dropPreviewSprite;
 
     private void Awake()
     {
         unitLogic = GetComponent<UnitLogic>();
         spriteRenderer = GetComponent<SpriteRenderer>();
+        EnsurePointerRaycaster();
     }
 
-    private void OnMouseDown()
+    public void OnBeginDrag(PointerEventData eventData)
     {
+        if (eventData == null || eventData.button != PointerEventData.InputButton.Left)
+        {
+            return;
+        }
+
         // 【位置 1】：在函数的第一行最开头插入
         Debug.Log("=== [TEST 1] 物理层打通：Unity 成功捕捉到了你的点击！ ===");
 
@@ -68,37 +84,36 @@ public class UnitDragHandler : MonoBehaviour
             originalSortingOrder = spriteRenderer.sortingOrder;
             spriteRenderer.sortingOrder = originalSortingOrder + dragSortingOrderBoost;
         }
+
+        UpdateDragPosition(eventData.position);
+        UpdateDropPreview();
     }
 
-    private void OnMouseDrag()
+    public void OnDrag(PointerEventData eventData)
+    {
+        if (!isDragging || eventData == null)
+        {
+            return;
+        }
+
+        UpdateDragPosition(eventData.position);
+        UpdateDropPreview();
+    }
+
+    public void OnEndDrag(PointerEventData eventData)
     {
         if (!isDragging)
         {
             return;
         }
 
-        Camera mainCamera = Camera.main;
-        if (mainCamera == null)
+        if (eventData != null)
         {
-            return;
-        }
-
-        Vector3 screenPos = Input.mousePosition;
-        screenPos.z = Mathf.Abs(mainCamera.transform.position.z - originalWorldZ);
-
-        Vector3 worldPos = mainCamera.ScreenToWorldPoint(screenPos);
-        worldPos.z = originalWorldZ;
-        transform.position = worldPos;
-    }
-
-    private void OnMouseUp()
-    {
-        if (!isDragging)
-        {
-            return;
+            UpdatePointerWorldPosition(eventData.position);
         }
 
         isDragging = false;
+        HideDropPreview();
         RestoreSortingOrder();
 
         GridManager gridManager = GridManager.Instance;
@@ -109,14 +124,14 @@ public class UnitDragHandler : MonoBehaviour
         }
 
         // 步骤 A：优先尝试将世界坐标投影到物理战场容器的本地空间。
-        if (TryDropToBattlefield(gridManager))
+        if (TryDropToBattlefield(gridManager, latestPointerWorldPosition))
         {
             
             return;
         }
 
         // 步骤 B：如果不在有效战场部署区，再尝试投影到备战席容器的本地空间。
-        if (TryDropToReserve(gridManager))
+        if (TryDropToReserve(gridManager, latestPointerWorldPosition))
         {
             return;
         }
@@ -125,7 +140,7 @@ public class UnitDragHandler : MonoBehaviour
         BounceBack();
     }
 
-   private bool TryDropToBattlefield(GridManager gridManager)
+   private bool TryDropToBattlefield(GridManager gridManager, Vector3 dropWorldPosition)
     {
         if (gridManager.battlefieldContainer == null)
         {
@@ -133,7 +148,7 @@ public class UnitDragHandler : MonoBehaviour
             return false;
         }
 
-        Vector3 battlefieldLocalPos = gridManager.battlefieldContainer.InverseTransformPoint(transform.position);
+        Vector3 battlefieldLocalPos = gridManager.battlefieldContainer.InverseTransformPoint(dropWorldPosition);
         Vector2Int targetGridPos = new Vector2Int(
             Mathf.RoundToInt(battlefieldLocalPos.x),
             Mathf.RoundToInt(battlefieldLocalPos.y));
@@ -179,7 +194,121 @@ public class UnitDragHandler : MonoBehaviour
         return true;
     }
 
-    private bool TryDropToReserve(GridManager gridManager)
+    private void UpdateDropPreview()
+    {
+        GridManager gridManager = GridManager.Instance;
+        if (gridManager == null)
+        {
+            HideDropPreview();
+            return;
+        }
+
+        Transform targetContainer;
+        Vector2Int targetPosition;
+        if (TryGetValidBattlefieldPreview(gridManager, out targetContainer, out targetPosition) ||
+            TryGetValidReservePreview(gridManager, out targetContainer, out targetPosition))
+        {
+            ShowDropPreview(targetContainer, targetPosition);
+            return;
+        }
+
+        HideDropPreview();
+    }
+
+    private bool TryGetValidBattlefieldPreview(GridManager gridManager, out Transform targetContainer, out Vector2Int targetPosition)
+    {
+        targetContainer = null;
+        targetPosition = default;
+
+        if (gridManager.battlefieldContainer == null)
+        {
+            return false;
+        }
+
+        Vector3 localPosition = gridManager.battlefieldContainer.InverseTransformPoint(latestPointerWorldPosition);
+        targetPosition = new Vector2Int(Mathf.RoundToInt(localPosition.x), Mathf.RoundToInt(localPosition.y));
+        if (!gridManager.IsInsidePlayerDeploymentArea(targetPosition) ||
+            gridManager.IsBattlefieldCellOccupied(targetPosition, unitLogic))
+        {
+            return false;
+        }
+
+        ShopManager shopManager = ShopManager.Instance;
+        bool wasOnBattlefield = originalParent == gridManager.battlefieldContainer;
+        if (shopManager == null || (!wasOnBattlefield && !shopManager.CanDeployAdditionalCost(unitLogic.unitCost)))
+        {
+            return false;
+        }
+
+        targetContainer = gridManager.battlefieldContainer;
+        return true;
+    }
+
+    private bool TryGetValidReservePreview(GridManager gridManager, out Transform targetContainer, out Vector2Int targetPosition)
+    {
+        targetContainer = null;
+        targetPosition = default;
+
+        if (gridManager.reserveContainer == null)
+        {
+            return false;
+        }
+
+        Vector3 localPosition = gridManager.reserveContainer.InverseTransformPoint(latestPointerWorldPosition);
+        targetPosition = new Vector2Int(Mathf.RoundToInt(localPosition.x), 0);
+        if (!BoardLayout.IsInsideReserve(targetPosition) ||
+            Mathf.Abs(localPosition.y) >= reserveYOffsetTolerance ||
+            gridManager.IsReserveSlotOccupied(targetPosition, unitLogic))
+        {
+            return false;
+        }
+
+        targetContainer = gridManager.reserveContainer;
+        return true;
+    }
+
+    private void ShowDropPreview(Transform targetContainer, Vector2Int targetPosition)
+    {
+        EnsureDropPreview();
+        dropPreviewObject.transform.SetParent(targetContainer, false);
+        dropPreviewObject.transform.localPosition = new Vector3(targetPosition.x, targetPosition.y, -0.01f);
+        dropPreviewObject.transform.localScale = Vector3.one * dropPreviewScale;
+        dropPreviewRenderer.sortingOrder = originalSortingOrder + dragSortingOrderBoost - 1;
+        dropPreviewObject.SetActive(true);
+    }
+
+    private void EnsureDropPreview()
+    {
+        if (dropPreviewObject != null)
+        {
+            return;
+        }
+
+        dropPreviewObject = new GameObject("DropPreview");
+        dropPreviewRenderer = dropPreviewObject.AddComponent<SpriteRenderer>();
+        dropPreviewRenderer.sprite = GetDropPreviewSprite();
+        dropPreviewRenderer.color = validDropPreviewColor;
+    }
+
+    private void HideDropPreview()
+    {
+        if (dropPreviewObject != null)
+        {
+            dropPreviewObject.SetActive(false);
+        }
+    }
+
+    private static Sprite GetDropPreviewSprite()
+    {
+        if (dropPreviewSprite == null)
+        {
+            dropPreviewSprite = Sprite.Create(Texture2D.whiteTexture, new Rect(0f, 0f, 2f, 2f), new Vector2(0.5f, 0.5f), 2f);
+        }
+
+        return dropPreviewSprite;
+    }
+
+    private bool TryDropToReserve(GridManager gridManager, Vector3 dropWorldPosition)
     {
         if (gridManager.reserveContainer == null)
         {
@@ -187,7 +316,7 @@ public class UnitDragHandler : MonoBehaviour
             return false;
         }
 
-        Vector3 reserveLocalPos = gridManager.reserveContainer.InverseTransformPoint(transform.position);
+        Vector3 reserveLocalPos = gridManager.reserveContainer.InverseTransformPoint(dropWorldPosition);
         Vector2Int targetReservePos = new Vector2Int(Mathf.RoundToInt(reserveLocalPos.x), 0);
 
         // 【核心日志 2】
@@ -224,8 +353,60 @@ public class UnitDragHandler : MonoBehaviour
         return true;
     }
 
+    private void EnsurePointerRaycaster()
+    {
+        mainCamera = Camera.main;
+        if (mainCamera != null && mainCamera.GetComponent<Physics2DRaycaster>() == null)
+        {
+            mainCamera.gameObject.AddComponent<Physics2DRaycaster>();
+        }
+    }
+
+    private void UpdateDragPosition(Vector2 screenPosition)
+    {
+        if (!UpdatePointerWorldPosition(screenPosition))
+        {
+            return;
+        }
+
+        Vector3 visualWorldPosition = latestPointerWorldPosition + (Vector3.up * GetFingerOffsetWorldDistance());
+        visualWorldPosition.z = originalWorldZ;
+        transform.position = visualWorldPosition;
+    }
+
+    private bool UpdatePointerWorldPosition(Vector2 screenPosition)
+    {
+        if (mainCamera == null)
+        {
+            EnsurePointerRaycaster();
+        }
+
+        if (mainCamera == null)
+        {
+            return false;
+        }
+
+        Vector3 pointerScreenPosition = screenPosition;
+        pointerScreenPosition.z = Mathf.Abs(mainCamera.transform.position.z - originalWorldZ);
+        latestPointerWorldPosition = mainCamera.ScreenToWorldPoint(pointerScreenPosition);
+        latestPointerWorldPosition.z = originalWorldZ;
+        return true;
+    }
+
+    private float GetFingerOffsetWorldDistance()
+    {
+        GridManager gridManager = GridManager.Instance;
+        if (gridManager != null && gridManager.battlefieldContainer != null)
+        {
+            return gridManager.battlefieldContainer.TransformVector(Vector3.up).magnitude * fingerOffsetInGridCells;
+        }
+
+        return fingerOffsetInGridCells;
+    }
+
     private void BounceBack()
     {
+        HideDropPreview();
         if (originalParent != null)
         {
             transform.SetParent(originalParent, false);
@@ -250,6 +431,14 @@ public class UnitDragHandler : MonoBehaviour
         if (spriteRenderer != null)
         {
             spriteRenderer.sortingOrder = originalSortingOrder;
+        }
+    }
+
+    private void OnDestroy()
+    {
+        if (dropPreviewObject != null)
+        {
+            Destroy(dropPreviewObject);
         }
     }
 }

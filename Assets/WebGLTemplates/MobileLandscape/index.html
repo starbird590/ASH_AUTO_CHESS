@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+    <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+    <title>{{{ PRODUCT_NAME }}}</title>
+    <style>
+      * { box-sizing: border-box; }
+      html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; touch-action: none; background: #111418; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; }
+      #unity-container { position: fixed; inset: 0; width: 100%; height: 100%; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); overscroll-behavior: none; touch-action: none; }
+      #unity-canvas { display: block; width: 100%; height: 100%; touch-action: none; background: #111418; }
+      #unity-loading-bar { position: fixed; left: 50%; top: 50%; width: min(52vw, 360px); transform: translate(-50%, -50%); color: #f4f6f8; font: 16px Arial, sans-serif; text-align: center; }
+      #unity-progress-track { width: 100%; height: 8px; margin-top: 14px; background: #38414b; }
+      #unity-progress { width: 0; height: 100%; background: #d9a441; transition: width 0.15s linear; }
+      #orientation-blocker { position: fixed; inset: 0; z-index: 10; display: none; align-items: center; justify-content: center; padding: 32px; background: #111418; color: #f4f6f8; font: 20px Arial, sans-serif; text-align: center; }
+      #orientation-blocker.visible { display: flex; }
+      #orientation-blocker p { max-width: 300px; margin: 0; line-height: 1.5; }
+      @media (orientation: portrait) { #orientation-blocker { display: flex; } }
+    </style>
+  </head>
+  <body>
+    <div id="unity-container">
+      <canvas id="unity-canvas" tabindex="-1" aria-label="{{{ PRODUCT_NAME }}}"></canvas>
+    </div>
+    <div id="unity-loading-bar" role="status">
+      <div>正在加载</div>
+      <div id="unity-progress-track"><div id="unity-progress"></div></div>
+    </div>
+    <div id="orientation-blocker" role="alert"><p>请横置手机后继续游戏</p></div>
+
+    <script>
+      const canvas = document.querySelector("#unity-canvas");
+      const loadingBar = document.querySelector("#unity-loading-bar");
+      const progressBar = document.querySelector("#unity-progress");
+      const orientationBlocker = document.querySelector("#orientation-blocker");
+      let unityInstance = null;
+
+      function isPortrait() {
+        return window.innerHeight > window.innerWidth;
+      }
+
+      function updateOrientationGate() {
+        orientationBlocker.classList.toggle("visible", isPortrait());
+      }
+
+      function attemptImmersiveLandscape() {
+        if (!isPortrait() && screen.orientation && screen.orientation.lock) {
+          screen.orientation.lock("landscape").catch(function () {});
+        }
+
+        if (!document.fullscreenElement && document.fullscreenEnabled) {
+          document.documentElement.requestFullscreen({ navigationUI: "hide" }).catch(function () {});
+        }
+      }
+
+      function unlockUnityAudio() {
+        if (!unityInstance) {
+          return false;
+        }
+
+        unityInstance.SendMessage("WebGLAudioUnlocker", "UnlockAudio");
+        return true;
+      }
+
+      function handleFirstGameGesture() {
+        attemptImmersiveLandscape();
+        if (unlockUnityAudio()) {
+          window.removeEventListener("pointerdown", handleFirstGameGesture, true);
+        }
+      }
+
+      window.addEventListener("resize", updateOrientationGate);
+      window.addEventListener("orientationchange", updateOrientationGate);
+      window.addEventListener("pointerdown", handleFirstGameGesture, { capture: true });
+      canvas.addEventListener("touchmove", function (event) {
+        event.preventDefault();
+      }, { passive: false });
+      ["gesturestart", "gesturechange", "gestureend"].forEach(function (eventName) {
+        document.addEventListener(eventName, function (event) {
+          event.preventDefault();
+        }, { passive: false });
+      });
+      updateOrientationGate();
+
+      const buildUrl = "Build";
+      const loaderUrl = buildUrl + "/{{{ LOADER_FILENAME }}}";
+      const config = {
+        dataUrl: buildUrl + "/{{{ DATA_FILENAME }}}",
+        frameworkUrl: buildUrl + "/{{{ FRAMEWORK_FILENAME }}}",
+        codeUrl: buildUrl + "/{{{ CODE_FILENAME }}}",
+        #if MEMORY_FILENAME
+        memoryUrl: buildUrl + "/{{{ MEMORY_FILENAME }}}",
+        #endif
+        #if SYMBOLS_FILENAME
+        symbolsUrl: buildUrl + "/{{{ SYMBOLS_FILENAME }}}",
+        #endif
+        streamingAssetsUrl: "StreamingAssets",
+        companyName: "{{{ COMPANY_NAME }}}",
+        productName: "{{{ PRODUCT_NAME }}}",
+        productVersion: "{{{ PRODUCT_VERSION }}}"
+      };
+
+      const script = document.createElement("script");
+      script.src = loaderUrl;
+      script.onload = function () {
+        createUnityInstance(canvas, config, function (progress) {
+          progressBar.style.width = (progress * 100) + "%";
+        }).then(function (instance) {
+          unityInstance = instance;
+          loadingBar.style.display = "none";
+          attemptImmersiveLandscape();
+        }).catch(function (message) {
+          alert(message);
+        });
+      };
+      document.body.appendChild(script);
+    </script>
+  </body>
+</html>

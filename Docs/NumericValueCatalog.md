@@ -1,7 +1,7 @@
 # 数值字段总表
 
 这份表按“字段名”整理。字段名优先写代码和 CSV 里真实使用的英文名，因为以后查脚本、改表、问问题时最稳定。  
-来源主要来自 `Assets/Scripts/Core`、`Assets/Scripts/Editor`、`Assets/Data`、`Assets/TraitSO`。
+来源主要来自 `Assets/Scripts/Core`、`Assets/Scripts/Editor`、`Assets/Data`、`Assets/Resources/TraitSO`。
 
 ## 公式速查
 
