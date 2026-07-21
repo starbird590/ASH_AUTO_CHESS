@@ -7,6 +7,7 @@ public class UnitLogicDataSO : ScriptableObject
     public string chessName;
     public GameObject unitPrefab;
     public Sprite unitSprite;
+    public Sprite boardSprite;
     public string unionId;
     public int faction;
     public int playerDirective;
@@ -14,6 +15,8 @@ public class UnitLogicDataSO : ScriptableObject
     public int unitPrice;
     public int unitRare;
     public int unitTier;
+    [Tooltip("Whether this unit may enter the shop pool. Unconfigured units are excluded from the shop.")]
+    public bool isShopRecruitable;
     public int unitType;
     public int attackType;
     public int baseHp;
@@ -41,4 +44,12 @@ public class UnitLogicDataSO : ScriptableObject
     public float captureSpeed;
     public int threatValue;
     public string skillIds;
+
+    [Tooltip("Only used after this unit is created as a temporary summon. Existing data without a value defaults to 4.")]
+    public int summonCellCapacity = 4;
+
+    public int SummonCellCapacity
+    {
+        get { return summonCellCapacity > 0 ? summonCellCapacity : 4; }
+    }
 }

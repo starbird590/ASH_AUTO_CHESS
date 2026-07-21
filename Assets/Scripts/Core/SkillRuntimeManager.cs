@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
@@ -9,6 +9,70 @@ using UnityEngine;
 using UnityEditor;
 #endif
 
+public enum BattleEndGoldTrigger
+{
+    BattleEnd = 9,
+    Victory = 10,
+    Defeat = 11
+}
+
+public sealed class BattleEndGoldReward
+{
+    public string Label { get; private set; }
+    public BattleEndGoldTrigger Trigger { get; private set; }
+    public int Amount { get; private set; }
+
+    public BattleEndGoldReward(string label, BattleEndGoldTrigger trigger, int amount)
+    {
+        Label = string.IsNullOrWhiteSpace(label) ? "战后金币奖励" : label;
+        Trigger = trigger;
+        Amount = amount;
+    }
+}
+
+public sealed class BattleRewardEntry
+{
+    public string Label { get; private set; }
+    public int Amount { get; private set; }
+
+    public BattleRewardEntry(string label, int amount)
+    {
+        Label = string.IsNullOrWhiteSpace(label) ? "奖励" : label;
+        Amount = amount;
+    }
+}
+
+public static class BattleEndGoldRewardResolver
+{
+    public static BattleRewardEntry[] Resolve(bool victory, IEnumerable<BattleEndGoldReward> rewards)
+    {
+        List<BattleRewardEntry> result = new List<BattleRewardEntry>();
+        if (rewards == null)
+        {
+            return result.ToArray();
+        }
+
+        foreach (BattleEndGoldReward reward in rewards)
+        {
+            if (reward == null || reward.Amount <= 0 || !MatchesBattleResult(reward.Trigger, victory))
+            {
+                continue;
+            }
+
+            result.Add(new BattleRewardEntry(reward.Label, reward.Amount));
+        }
+
+        return result.ToArray();
+    }
+
+    private static bool MatchesBattleResult(BattleEndGoldTrigger trigger, bool victory)
+    {
+        return trigger == BattleEndGoldTrigger.BattleEnd
+            || (trigger == BattleEndGoldTrigger.Victory && victory)
+            || (trigger == BattleEndGoldTrigger.Defeat && !victory);
+    }
+}
+
 public sealed class SkillRuntimeManager : MonoBehaviour
 {
     private const int TargetSelf = 101;
@@ -16,6 +80,7 @@ public sealed class SkillRuntimeManager : MonoBehaviour
     private const int TargetSameTraitAllies = 103;
     private const int TargetAllSummons = 104;
     private const int TargetAllOwned = 105;
+    private const int TargetPlayerFunds = 106;
     private const int TargetNearbyAllies = 111;
     private const int TargetNearestAlly = 121;
     private const int TargetRandomAlly = 131;
@@ -30,12 +95,19 @@ public sealed class SkillRuntimeManager : MonoBehaviour
     private const int TriggerEveryNFire = 5;
     private const int TriggerKill = 6;
     private const int TriggerEveryNBayonet = 7;
+    private const int TriggerCriticalAttack = 8;
+    private const int TriggerBattleEnd = 9;
+    private const int TriggerVictory = 10;
+    private const int TriggerDefeat = 11;
+    private const int TriggerPassive = 12;
+    private const int TriggerContactEnemy = 13;
 
     private const int EffectModifyAttribute = 101;
     private const int EffectRecoverResource = 102;
     private const int EffectFireDamage = 201;
     private const int EffectBayonetDamage = 202;
     private const int EffectCustomMechanism = 300;
+    private const int EffectFollowupProjectile = 304;
 
     private const int MaxSkillChainDepth = 16;
 
@@ -74,24 +146,47 @@ public sealed class SkillRuntimeManager : MonoBehaviour
     [SerializeField] private string skillAssetResourcesPath = "Skills";
     [SerializeField] private List<SkillDataSO> globalSkillAssets = new List<SkillDataSO>();
 
-    private readonly Dictionary<string, SkillDefinition> skillDefinitionsById = new Dictionary<string, SkillDefinition>(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, List<SkillDefinition>> skillDefinitionsById = new Dictionary<string, List<SkillDefinition>>(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<UnitLogic, UnitSkillRuntime> runtimeByUnit = new Dictionary<UnitLogic, UnitSkillRuntime>();
     private readonly List<UnitLogic> scratchUnits = new List<UnitLogic>();
     private readonly List<UnitLogic> scratchTargets = new List<UnitLogic>();
+    private readonly List<UnitLogic> scratchStatRebuildTargets = new List<UnitLogic>();
+    private readonly List<string> scratchStatRebuildNames = new List<string>();
     private readonly List<UnitSkillRuntime> scratchRuntimeBooks = new List<UnitSkillRuntime>();
     private readonly List<TraitSkillRuntime> traitSkillRuntimes = new List<TraitSkillRuntime>();
     private readonly List<UnitLogic> summonedUnits = new List<UnitLogic>();
     private readonly List<ActiveStatModifier> activeStatModifiers = new List<ActiveStatModifier>();
+    private readonly List<ActiveArmorBreak> activeArmorBreaks = new List<ActiveArmorBreak>();
     private readonly List<ActiveShield> activeShields = new List<ActiveShield>();
+    private readonly Dictionary<UnitLogic, Dictionary<string, float>> battleBaseStatsByUnit = new Dictionary<UnitLogic, Dictionary<string, float>>();
+    private readonly Dictionary<string, int> statSkillOrderBySourceKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+    private readonly List<BattleEndGoldReward> battleEndGoldRewards = new List<BattleEndGoldReward>();
+    private readonly Dictionary<UnitLogic, Dictionary<string, KillStackRuntime>> killStackRuntimesByUnit = new Dictionary<UnitLogic, Dictionary<string, KillStackRuntime>>();
+    private readonly SummonTriggerLedger summonTriggerLedger = new SummonTriggerLedger();
+    private readonly ReviveChargeLedger reviveChargeLedger = new ReviveChargeLedger();
+    private readonly HashSet<UnitLogic> selfDestructTriggeredUnits = new HashSet<UnitLogic>();
     private readonly HashSet<string> warnedMissingSkillIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> warnedUnsupportedEffects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> warnedInvalidKillStackConfigs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> warnedInvalidSummonConfigs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> warnedInvalidBattleEndGoldConfigs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> warnedInvalidPlayerFundsTargetConfigs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> warnedInvalidDistanceAttackConfigs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> warnedInvalidReviveConfigs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> warnedInvalidSelfDestructConfigs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> warnedInvalidTemporaryShieldConfigs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> warnedInvalidAttributeConfigs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> warnedInvalidArmorBreakConfigs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> warnedTraitTiersWithoutSkill = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> warnedDuplicateTraitSkillIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     private bool definitionsLoaded;
     private bool battleActive;
     private bool battleStartQueued;
+    private bool battleEndGoldRewardsCollected;
     private int battleStartDelayFrames;
     private int resolvingDepth;
+    private int nextStatModifierOrder;
 
     private void Awake()
     {
@@ -113,6 +208,8 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         UnitLogic.UnitKilled += NotifyUnitKilled;
         UnitLogic.FireAttackPerformed += NotifyFireAttack;
         UnitLogic.BayonetAttackPerformed += NotifyBayonetAttack;
+        UnitLogic.CriticalAttackResolved += NotifyCriticalAttack;
+        UnitLogic.HostileContacted += NotifyHostileContact;
     }
 
     private void OnDisable()
@@ -122,6 +219,8 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         UnitLogic.UnitKilled -= NotifyUnitKilled;
         UnitLogic.FireAttackPerformed -= NotifyFireAttack;
         UnitLogic.BayonetAttackPerformed -= NotifyBayonetAttack;
+        UnitLogic.CriticalAttackResolved -= NotifyCriticalAttack;
+        UnitLogic.HostileContacted -= NotifyHostileContact;
     }
 
     private void Update()
@@ -156,12 +255,33 @@ public sealed class SkillRuntimeManager : MonoBehaviour
     public void HandleBattleStarted()
     {
         battleStartQueued = false;
+        summonTriggerLedger.Clear();
+        CleanupKillStackEffects();
+        CleanupDistanceAttackAmplifiers();
         CleanupRuntimeEffects();
+        reviveChargeLedger.Clear();
+        selfDestructTriggeredUnits.Clear();
         runtimeByUnit.Clear();
         summonedUnits.Clear();
+        battleBaseStatsByUnit.Clear();
+        statSkillOrderBySourceKey.Clear();
+        nextStatModifierOrder = 0;
+        battleEndGoldRewards.Clear();
+        battleEndGoldRewardsCollected = false;
         warnedMissingSkillIds.Clear();
         warnedUnsupportedEffects.Clear();
+        warnedInvalidKillStackConfigs.Clear();
+        warnedInvalidSummonConfigs.Clear();
+        warnedInvalidBattleEndGoldConfigs.Clear();
+        warnedInvalidPlayerFundsTargetConfigs.Clear();
+        warnedInvalidDistanceAttackConfigs.Clear();
+        warnedInvalidReviveConfigs.Clear();
+        warnedInvalidSelfDestructConfigs.Clear();
+        warnedInvalidTemporaryShieldConfigs.Clear();
+        warnedInvalidAttributeConfigs.Clear();
+        warnedInvalidArmorBreakConfigs.Clear();
         warnedTraitTiersWithoutSkill.Clear();
+        warnedDuplicateTraitSkillIds.Clear();
         EnsureDefinitionsLoaded();
         battleActive = true;
 
@@ -179,11 +299,17 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         }
 
         BuildTraitSkillRuntimes();
-        InvokeTraitTrigger(TriggerBattleStart, null);
-
-        for (int i = 0; i < scratchUnits.Count; i++)
+        CaptureBattleEndGoldRewards();
+        for (int resolutionPhase = 0; resolutionPhase <= 1; resolutionPhase++)
         {
-            InvokeUnitTrigger(scratchUnits[i], TriggerBattleStart, null);
+            InvokeTraitTrigger(TriggerBattleStart, null, resolutionPhase);
+            InvokeTraitTrigger(TriggerPassive, null, resolutionPhase);
+
+            for (int i = 0; i < scratchUnits.Count; i++)
+            {
+                InvokeUnitTrigger(scratchUnits[i], TriggerBattleStart, null, -1f, resolutionPhase);
+                InvokeUnitTrigger(scratchUnits[i], TriggerPassive, null, -1f, resolutionPhase);
+            }
         }
     }
 
@@ -191,10 +317,203 @@ public sealed class SkillRuntimeManager : MonoBehaviour
     {
         battleStartQueued = false;
         battleActive = false;
+        summonTriggerLedger.Clear();
+        CleanupKillStackEffects();
+        CleanupDistanceAttackAmplifiers();
         CleanupRuntimeEffects();
+        reviveChargeLedger.Clear();
+        selfDestructTriggeredUnits.Clear();
         ClearSummonedUnits();
         runtimeByUnit.Clear();
         traitSkillRuntimes.Clear();
+        battleBaseStatsByUnit.Clear();
+        battleEndGoldRewards.Clear();
+    }
+
+    public BattleRewardEntry[] CollectBattleEndGoldRewards(bool victory)
+    {
+        if (battleEndGoldRewardsCollected)
+        {
+            return new BattleRewardEntry[0];
+        }
+
+        battleEndGoldRewardsCollected = true;
+        return BattleEndGoldRewardResolver.Resolve(victory, battleEndGoldRewards);
+    }
+
+    private void CaptureBattleEndGoldRewards()
+    {
+        for (int i = 0; i < scratchUnits.Count; i++)
+        {
+            UnitLogic unit = scratchUnits[i];
+            if (unit == null || !runtimeByUnit.TryGetValue(unit, out UnitSkillRuntime runtime))
+            {
+                continue;
+            }
+
+            for (int skillIndex = 0; skillIndex < runtime.SkillDefinitions.Count; skillIndex++)
+            {
+                SkillDefinition skill = runtime.SkillDefinitions[skillIndex];
+                if (!IsBattleEndGoldTrigger(skill))
+                {
+                    continue;
+                }
+
+                if (unit.faction != UnitFaction.Player)
+                {
+                    WarnInvalidBattleEndGoldConfigOnce(skill, unit.GetDisplayName(), "only player deployment units may grant funds.");
+                    continue;
+                }
+
+                if (unit.IsSummoned || !IsBattlefieldUnit(unit))
+                {
+                    continue;
+                }
+
+                TryAddBattleEndGoldReward(skill, unit.GetDisplayName());
+            }
+        }
+
+        for (int runtimeIndex = 0; runtimeIndex < traitSkillRuntimes.Count; runtimeIndex++)
+        {
+            TraitSkillRuntime runtime = traitSkillRuntimes[runtimeIndex];
+            if (runtime == null || runtime.SkillDefinitions.Count == 0)
+            {
+                continue;
+            }
+
+            bool isPlayerTrait = false;
+            for (int unitIndex = 0; unitIndex < runtime.QualifyingUnits.Count; unitIndex++)
+            {
+                UnitLogic unit = runtime.QualifyingUnits[unitIndex];
+                if (unit != null && unit.faction == UnitFaction.Player)
+                {
+                    isPlayerTrait = true;
+                    break;
+                }
+            }
+
+            string sourceLabel = GetTraitBattleEndGoldSourceLabel(runtime);
+            for (int skillIndex = 0; skillIndex < runtime.SkillDefinitions.Count; skillIndex++)
+            {
+                SkillDefinition skill = runtime.SkillDefinitions[skillIndex];
+                if (!IsBattleEndGoldTrigger(skill))
+                {
+                    continue;
+                }
+
+                if (!isPlayerTrait)
+                {
+                    WarnInvalidBattleEndGoldConfigOnce(skill, sourceLabel, "only player trait tiers may grant funds.");
+                    continue;
+                }
+
+                TryAddBattleEndGoldReward(skill, sourceLabel);
+            }
+        }
+    }
+
+    private void TryAddBattleEndGoldReward(SkillDefinition skill, string sourceLabel)
+    {
+        if (skill == null || skill.EffectType != EffectCustomMechanism)
+        {
+            WarnInvalidBattleEndGoldConfigOnce(skill, sourceLabel, "requires EffectType 300 with {GrantFunds,Amount}.");
+            return;
+        }
+
+        if (skill.TargetType != TargetPlayerFunds)
+        {
+            WarnInvalidBattleEndGoldConfigOnce(skill, sourceLabel, "requires TargetType 106 (player funds).");
+            return;
+        }
+
+        List<string> parts = SplitTopLevel(skill.EffectParams);
+        if (parts.Count != 2 || NormalizeKey(parts[0]) != "grantfunds")
+        {
+            WarnInvalidBattleEndGoldConfigOnce(skill, sourceLabel, "requires {GrantFunds,Amount}.");
+            return;
+        }
+
+        if (!int.TryParse(CleanCell(parts[1]), NumberStyles.Integer, CultureInfo.InvariantCulture, out int amount) || amount <= 0)
+        {
+            WarnInvalidBattleEndGoldConfigOnce(skill, sourceLabel, "requires a positive integer Amount.");
+            return;
+        }
+
+        BattleEndGoldTrigger trigger = (BattleEndGoldTrigger)ReadTriggerKind(skill);
+        string label = sourceLabel + "｜" + GetBattleEndGoldTriggerLabel(trigger);
+        battleEndGoldRewards.Add(new BattleEndGoldReward(label, trigger, amount));
+    }
+
+    private bool IsBattleEndGoldTrigger(SkillDefinition skill)
+    {
+        int trigger = ReadTriggerKind(skill);
+        return trigger == TriggerBattleEnd || trigger == TriggerVictory || trigger == TriggerDefeat;
+    }
+
+    private bool IsGrantFundsMechanism(SkillDefinition skill)
+    {
+        if (skill == null || skill.EffectType != EffectCustomMechanism)
+        {
+            return false;
+        }
+
+        List<string> parts = SplitTopLevel(skill.EffectParams);
+        return parts.Count == 2 && NormalizeKey(parts[0]) == "grantfunds";
+    }
+
+    private string GetTraitBattleEndGoldSourceLabel(TraitSkillRuntime runtime)
+    {
+        TraitSO trait = runtime != null && runtime.ActiveTier != null ? runtime.ActiveTier.Trait : null;
+        string traitName = trait == null || string.IsNullOrWhiteSpace(trait.traitName) ? (trait != null ? trait.name : "羁绊") : trait.traitName;
+        return traitName + "（羁绊）";
+    }
+
+    private string GetBattleEndGoldTriggerLabel(BattleEndGoldTrigger trigger)
+    {
+        switch (trigger)
+        {
+            case BattleEndGoldTrigger.Victory:
+                return "战斗胜利奖励";
+            case BattleEndGoldTrigger.Defeat:
+                return "战斗失败奖励";
+            default:
+                return "战斗结束奖励";
+        }
+    }
+
+    private void WarnInvalidBattleEndGoldConfigOnce(SkillDefinition skill, string sourceLabel, string message)
+    {
+        string skillId = skill != null && !string.IsNullOrWhiteSpace(skill.SkillID) ? skill.SkillID.Trim() : "<unnamed GrantFunds>";
+        if (!warnedInvalidBattleEndGoldConfigs.Add(skillId + ":" + message))
+        {
+            return;
+        }
+
+        Debug.LogWarning("[SkillRuntime] Battle-end funds skill " + skillId + " on " + sourceLabel + " " + message);
+    }
+
+    private void WarnInvalidPlayerFundsTargetOnce(SkillDefinition skill, string message)
+    {
+        string skillId = skill != null && !string.IsNullOrWhiteSpace(skill.SkillID) ? skill.SkillID.Trim() : "<unnamed skill>";
+        if (!warnedInvalidPlayerFundsTargetConfigs.Add(skillId + ":" + message))
+        {
+            return;
+        }
+
+        Debug.LogWarning("[SkillRuntime] Skill " + skillId + " " + message);
+    }
+
+    private void WarnDuplicateTraitSkillIdOnce(string skillId, string warningContext)
+    {
+        string context = string.IsNullOrWhiteSpace(warningContext) ? "trait tier" : warningContext;
+        string key = context + ":" + skillId;
+        if (!warnedDuplicateTraitSkillIds.Add(key))
+        {
+            return;
+        }
+
+        Debug.LogWarning("[SkillRuntime] " + context + " repeats SkillID '" + skillId + "'. It will only be applied once.");
     }
 
     public void RegisterSummonedUnit(UnitLogic unit)
@@ -209,6 +528,7 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         if (battleActive)
         {
             EnsureRuntimeBook(unit);
+            InvokeUnitTrigger(unit, TriggerPassive, null);
         }
     }
 
@@ -229,7 +549,27 @@ public sealed class SkillRuntimeManager : MonoBehaviour
             return;
         }
 
-        InvokeUnitTrigger(deadUnit, TriggerDeath, attacker);
+        reviveChargeLedger.BeginDeath(deadUnit);
+        try
+        {
+            InvokeUnitTrigger(deadUnit, TriggerDeath, attacker);
+            InvokeTraitEventTrigger(TriggerDeath, deadUnit, attacker);
+        }
+        finally
+        {
+            reviveChargeLedger.EndDeath(deadUnit);
+        }
+    }
+
+    private void NotifyHostileContact(UnitLogic source, UnitLogic contactTarget)
+    {
+        if (!battleActive || source == null || contactTarget == null || !source.IsAlive || !contactTarget.IsAlive)
+        {
+            return;
+        }
+
+        InvokeUnitTrigger(source, TriggerContactEnemy, contactTarget);
+        InvokeTraitEventTrigger(TriggerContactEnemy, source, contactTarget);
     }
 
     private void NotifyUnitKilled(UnitLogic killer, UnitLogic deadUnit)
@@ -240,6 +580,7 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         }
 
         InvokeUnitTrigger(killer, TriggerKill, deadUnit);
+        InvokeTraitKillTrigger(killer, deadUnit);
     }
 
     private void NotifyFireAttack(UnitLogic source, UnitLogic attackTarget)
@@ -250,6 +591,7 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         }
 
         InvokeCountedTrigger(source, TriggerEveryNFire, attackTarget);
+        InvokeTraitCountedTrigger(source, TriggerEveryNFire, attackTarget);
     }
 
     private void NotifyBayonetAttack(UnitLogic source, UnitLogic attackTarget)
@@ -260,6 +602,18 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         }
 
         InvokeCountedTrigger(source, TriggerEveryNBayonet, attackTarget);
+        InvokeTraitCountedTrigger(source, TriggerEveryNBayonet, attackTarget);
+    }
+
+    private void NotifyCriticalAttack(UnitLogic source, UnitLogic attackTarget, AttackDamageTrack damageTrack, float firepowerAtCriticalHit)
+    {
+        if (!battleActive || source == null)
+        {
+            return;
+        }
+
+        InvokeUnitTrigger(source, TriggerCriticalAttack, attackTarget, firepowerAtCriticalHit);
+        InvokeTraitRepeatableEventTrigger(TriggerCriticalAttack, source, attackTarget, firepowerAtCriticalHit);
     }
 
     private void EnsureDefinitionsLoaded()
@@ -381,7 +735,25 @@ public sealed class SkillRuntimeManager : MonoBehaviour
             return;
         }
 
-        skillDefinitionsById[definition.SkillID.Trim()] = definition;
+        if (definition.TargetType == TargetPlayerFunds
+            && (!IsBattleEndGoldTrigger(definition) || !IsGrantFundsMechanism(definition)))
+        {
+            WarnInvalidPlayerFundsTargetOnce(definition, "TargetType 106 is reserved for battle-end {GrantFunds,Amount} skills.");
+        }
+
+        string skillId = definition.SkillID.Trim();
+        if (!skillDefinitionsById.TryGetValue(skillId, out List<SkillDefinition> definitions))
+        {
+            definitions = new List<SkillDefinition>();
+            skillDefinitionsById[skillId] = definitions;
+        }
+
+        if (string.IsNullOrWhiteSpace(definition.EffectId))
+        {
+            definition.EffectId = skillId + "#" + definitions.Count.ToString(CultureInfo.InvariantCulture);
+        }
+
+        definitions.Add(definition);
     }
 
     private UnitSkillRuntime EnsureRuntimeBook(UnitLogic unit)
@@ -417,17 +789,21 @@ public sealed class SkillRuntimeManager : MonoBehaviour
             ids.Add(bayonetSkillIds[i]);
         }
 
+        HashSet<string> seenSkillIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < ids.Count; i++)
         {
             string skillId = ids[i].Trim();
-            if (string.IsNullOrWhiteSpace(skillId))
+            if (string.IsNullOrWhiteSpace(skillId) || !seenSkillIds.Add(skillId))
             {
                 continue;
             }
 
-            if (skillDefinitionsById.TryGetValue(skillId, out SkillDefinition definition))
+            if (skillDefinitionsById.TryGetValue(skillId, out List<SkillDefinition> definitions))
             {
-                AddUniqueDefinition(result, definition);
+                for (int definitionIndex = 0; definitionIndex < definitions.Count; definitionIndex++)
+                {
+                    AddUniqueDefinition(result, definitions[definitionIndex]);
+                }
             }
             else
             {
@@ -446,6 +822,8 @@ public sealed class SkillRuntimeManager : MonoBehaviour
             return result;
         }
 
+        HashSet<string> seenSkillIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         for (int i = 0; i < skillIds.Count; i++)
         {
             string skillId = skillIds[i];
@@ -455,9 +833,18 @@ public sealed class SkillRuntimeManager : MonoBehaviour
             }
 
             skillId = skillId.Trim();
-            if (skillDefinitionsById.TryGetValue(skillId, out SkillDefinition definition))
+            if (!seenSkillIds.Add(skillId))
             {
-                AddUniqueDefinition(result, definition);
+                WarnDuplicateTraitSkillIdOnce(skillId, warningContext);
+                continue;
+            }
+
+            if (skillDefinitionsById.TryGetValue(skillId, out List<SkillDefinition> definitions))
+            {
+                for (int definitionIndex = 0; definitionIndex < definitions.Count; definitionIndex++)
+                {
+                    AddUniqueDefinition(result, definitions[definitionIndex]);
+                }
             }
             else
             {
@@ -475,19 +862,21 @@ public sealed class SkillRuntimeManager : MonoBehaviour
             return;
         }
 
-        for (int i = 0; i < definitions.Count; i++)
+        if (!definitions.Contains(definition))
         {
-            if (string.Equals(definitions[i].SkillID, definition.SkillID, StringComparison.OrdinalIgnoreCase))
-            {
-                return;
-            }
+            definitions.Add(definition);
         }
-
-        definitions.Add(definition);
     }
 
-    private void InvokeUnitTrigger(UnitLogic source, int triggerType, UnitLogic eventTarget)
+    private void InvokeUnitTrigger(UnitLogic source, int triggerType, UnitLogic eventTarget, float firepowerAtCriticalHit = -1f, int resolutionPhase = -1)
     {
+        if (resolutionPhase < 0)
+        {
+            InvokeUnitTrigger(source, triggerType, eventTarget, firepowerAtCriticalHit, 0);
+            InvokeUnitTrigger(source, triggerType, eventTarget, firepowerAtCriticalHit, 1);
+            return;
+        }
+
         UnitSkillRuntime runtime = EnsureRuntimeBook(source);
         if (runtime == null || runtime.SkillDefinitions.Count == 0)
         {
@@ -497,11 +886,40 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         for (int i = 0; i < runtime.SkillDefinitions.Count; i++)
         {
             SkillDefinition skill = runtime.SkillDefinitions[i];
-            if (ReadTriggerKind(skill) == triggerType)
+            if (ReadTriggerKind(skill) == triggerType
+                && MatchesResolutionPhase(skill, resolutionPhase))
             {
-                InvokeSkill(skill, source, eventTarget);
+                InvokeSkill(skill, source, eventTarget, firepowerAtCriticalHit);
             }
         }
+    }
+
+    private bool MatchesResolutionPhase(SkillDefinition skill, int resolutionPhase)
+    {
+        if (resolutionPhase < 0)
+        {
+            return true;
+        }
+
+        bool isMaximumHealthModifier = IsMaximumHealthModifier(skill);
+        return resolutionPhase == 0 ? isMaximumHealthModifier : !isMaximumHealthModifier;
+    }
+
+    private bool IsMaximumHealthModifier(SkillDefinition skill)
+    {
+        if (skill == null || skill.EffectType != EffectModifyAttribute)
+        {
+            return false;
+        }
+
+        List<string> parts = SplitTopLevel(skill.EffectParams);
+        if (parts.Count == 0)
+        {
+            return false;
+        }
+
+        string statName = NormalizeKey(parts[0]);
+        return statName == "basehp" || statName == "maxhp" || statName == "hp";
     }
 
     private void InvokeCountedTrigger(UnitLogic source, int triggerType, UnitLogic eventTarget)
@@ -576,18 +994,73 @@ public sealed class SkillRuntimeManager : MonoBehaviour
     private void BuildTraitSkillRuntimes()
     {
         traitSkillRuntimes.Clear();
-        if (!SynergyManager.HasInstance)
+        if (SynergyManager.HasInstance)
         {
-            return;
+            IReadOnlyList<ActiveTraitTierModel> activeTiers = SynergyManager.Instance.ActiveTraitTiers;
+            for (int i = 0; i < activeTiers.Count; i++)
+            {
+                ActiveTraitTierModel activeTier = activeTiers[i];
+                if (activeTier == null || activeTier.SkillIds == null || activeTier.SkillIds.Count == 0)
+                {
+                    WarnTraitTierWithoutSkillOnce(activeTier);
+                    continue;
+                }
+
+                List<SkillDefinition> definitions = GetSkillDefinitionsForIds(activeTier.SkillIds, GetTraitTierWarningContext(activeTier));
+                if (definitions.Count > 0)
+                {
+                    traitSkillRuntimes.Add(new TraitSkillRuntime(activeTier, definitions));
+                }
+            }
         }
 
-        IReadOnlyList<ActiveTraitTierModel> activeTiers = SynergyManager.Instance.ActiveTraitTiers;
-        for (int i = 0; i < activeTiers.Count; i++)
+        BuildEnemyTraitSkillRuntimes();
+    }
+
+    private void BuildEnemyTraitSkillRuntimes()
+    {
+        Dictionary<TraitSO, List<UnitLogic>> unitsByTrait = new Dictionary<TraitSO, List<UnitLogic>>();
+        HashSet<string> countedUnitKeys = new HashSet<string>();
+        IReadOnlyList<UnitLogic> activeUnits = UnitLogic.ActiveUnits;
+        for (int i = 0; i < activeUnits.Count; i++)
         {
-            ActiveTraitTierModel activeTier = activeTiers[i];
-            if (activeTier == null || activeTier.SkillIds == null || activeTier.SkillIds.Count == 0)
+            UnitLogic unit = activeUnits[i];
+            if (unit == null || unit.faction != UnitFaction.Enemy || !IsUsableTraitQualifier(unit))
             {
-                WarnTraitTierWithoutSkillOnce(activeTier);
+                continue;
+            }
+
+            string unitKey = unit.GetSynergyIdentityKey();
+            if (!countedUnitKeys.Add(unitKey))
+            {
+                continue;
+            }
+
+            IReadOnlyList<TraitSO> traits = unit.RuntimeTraits;
+            for (int traitIndex = 0; traitIndex < traits.Count; traitIndex++)
+            {
+                TraitSO trait = traits[traitIndex];
+                if (trait == null)
+                {
+                    continue;
+                }
+
+                if (!unitsByTrait.TryGetValue(trait, out List<UnitLogic> units))
+                {
+                    units = new List<UnitLogic>();
+                    unitsByTrait[trait] = units;
+                }
+
+                units.Add(unit);
+            }
+        }
+
+        foreach (KeyValuePair<TraitSO, List<UnitLogic>> entry in unitsByTrait)
+        {
+            TraitSynergyDisplayModel displayModel = new TraitSynergyDisplayModel(entry.Key, entry.Value.Count);
+            ActiveTraitTierModel activeTier = new ActiveTraitTierModel(displayModel, entry.Value);
+            if (activeTier.SkillIds == null || activeTier.SkillIds.Count == 0)
+            {
                 continue;
             }
 
@@ -599,8 +1072,15 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         }
     }
 
-    private void InvokeTraitTrigger(int triggerType, UnitLogic eventTarget)
+    private void InvokeTraitTrigger(int triggerType, UnitLogic eventTarget, int resolutionPhase = -1)
     {
+        if (resolutionPhase < 0)
+        {
+            InvokeTraitTrigger(triggerType, eventTarget, 0);
+            InvokeTraitTrigger(triggerType, eventTarget, 1);
+            return;
+        }
+
         for (int runtimeIndex = 0; runtimeIndex < traitSkillRuntimes.Count; runtimeIndex++)
         {
             TraitSkillRuntime runtime = traitSkillRuntimes[runtimeIndex];
@@ -612,7 +1092,7 @@ public sealed class SkillRuntimeManager : MonoBehaviour
             for (int i = 0; i < runtime.SkillDefinitions.Count; i++)
             {
                 SkillDefinition skill = runtime.SkillDefinitions[i];
-                if (ReadTriggerKind(skill) == triggerType)
+                if (ReadTriggerKind(skill) == triggerType && MatchesResolutionPhase(skill, resolutionPhase))
                 {
                     InvokeTraitSkill(runtime, skill, eventTarget);
                 }
@@ -652,10 +1132,173 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         }
     }
 
+    // Event-triggered trait skills must be started by the unit which actually fired,
+    // used a bayonet attack, or died. The qualifying-unit snapshot is fixed at battle
+    // start, so summons can never become an event source during this battle.
+    private void InvokeTraitEventTrigger(int triggerType, UnitLogic eventSource, UnitLogic eventTarget)
+    {
+        for (int runtimeIndex = 0; runtimeIndex < traitSkillRuntimes.Count; runtimeIndex++)
+        {
+            TraitSkillRuntime runtime = traitSkillRuntimes[runtimeIndex];
+            if (runtime == null || !runtime.IsQualifyingUnit(eventSource))
+            {
+                continue;
+            }
+
+            for (int i = 0; i < runtime.SkillDefinitions.Count; i++)
+            {
+                SkillDefinition skill = runtime.SkillDefinitions[i];
+                if (ReadTriggerKind(skill) != triggerType)
+                {
+                    continue;
+                }
+
+                if (IsSummonSkill(skill))
+                {
+                    ApplyTraitSummon(runtime, skill, eventSource, eventTarget);
+                }
+                else
+                {
+                    InvokeSkill(skill, eventSource, eventTarget);
+                }
+            }
+        }
+    }
+
+    private void InvokeTraitRepeatableEventTrigger(int triggerType, UnitLogic eventSource, UnitLogic eventTarget, float firepowerAtCriticalHit = -1f)
+    {
+        for (int runtimeIndex = 0; runtimeIndex < traitSkillRuntimes.Count; runtimeIndex++)
+        {
+            TraitSkillRuntime runtime = traitSkillRuntimes[runtimeIndex];
+            if (runtime == null || !runtime.IsQualifyingUnit(eventSource))
+            {
+                continue;
+            }
+
+            for (int i = 0; i < runtime.SkillDefinitions.Count; i++)
+            {
+                SkillDefinition skill = runtime.SkillDefinitions[i];
+                if (ReadTriggerKind(skill) == triggerType)
+                {
+                    if (IsSummonSkill(skill))
+                    {
+                        ApplyTraitSummon(runtime, skill, eventSource, eventTarget);
+                    }
+                    else
+                    {
+                        InvokeSkill(skill, eventSource, eventTarget, firepowerAtCriticalHit);
+                    }
+                }
+            }
+        }
+    }
+
+    private void InvokeTraitKillTrigger(UnitLogic killer, UnitLogic killedUnit)
+    {
+        for (int runtimeIndex = 0; runtimeIndex < traitSkillRuntimes.Count; runtimeIndex++)
+        {
+            TraitSkillRuntime runtime = traitSkillRuntimes[runtimeIndex];
+            if (runtime == null || !runtime.IsQualifyingUnit(killer))
+            {
+                continue;
+            }
+
+            for (int i = 0; i < runtime.SkillDefinitions.Count; i++)
+            {
+                SkillDefinition skill = runtime.SkillDefinitions[i];
+                if (ReadTriggerKind(skill) != TriggerKill || skill == null)
+                {
+                    continue;
+                }
+
+                if (IsSummonSkill(skill))
+                {
+                    ApplyTraitSummon(runtime, skill, killer, killedUnit);
+                    continue;
+                }
+
+                InvokeSkill(skill, killer, killedUnit);
+            }
+        }
+    }
+
+    private void InvokeTraitCountedTrigger(UnitLogic eventSource, int triggerType, UnitLogic eventTarget)
+    {
+        for (int runtimeIndex = 0; runtimeIndex < traitSkillRuntimes.Count; runtimeIndex++)
+        {
+            TraitSkillRuntime runtime = traitSkillRuntimes[runtimeIndex];
+            if (runtime == null || !runtime.IsQualifyingUnit(eventSource))
+            {
+                continue;
+            }
+
+            for (int i = 0; i < runtime.SkillDefinitions.Count; i++)
+            {
+                SkillDefinition skill = runtime.SkillDefinitions[i];
+                if (ReadTriggerKind(skill) != triggerType)
+                {
+                    continue;
+                }
+
+                int interval = Mathf.Max(1, Mathf.RoundToInt(ReadTriggerNumber(skill, 1f)));
+                if (runtime.IncrementEventCount(skill, triggerType, eventSource) % interval == 0)
+                {
+                    if (IsSummonSkill(skill))
+                    {
+                        ApplyTraitSummon(runtime, skill, eventSource, eventTarget);
+                    }
+                    else
+                    {
+                        InvokeSkill(skill, eventSource, eventTarget);
+                    }
+                }
+            }
+        }
+    }
+
+    private bool IsActiveTraitSkillForSource(UnitLogic source, SkillDefinition skill, int triggerType)
+    {
+        if (source == null || skill == null)
+        {
+            return false;
+        }
+
+        for (int runtimeIndex = 0; runtimeIndex < traitSkillRuntimes.Count; runtimeIndex++)
+        {
+            TraitSkillRuntime runtime = traitSkillRuntimes[runtimeIndex];
+            if (runtime == null || !runtime.IsQualifyingUnit(source))
+            {
+                continue;
+            }
+
+            for (int i = 0; i < runtime.SkillDefinitions.Count; i++)
+            {
+                if (ReadTriggerKind(runtime.SkillDefinitions[i]) == triggerType
+                    && string.Equals(runtime.SkillDefinitions[i].SkillID, skill.SkillID, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     private void InvokeTraitSkill(TraitSkillRuntime runtime, SkillDefinition skill, UnitLogic eventTarget)
     {
         if (runtime == null || skill == null || resolvingDepth >= MaxSkillChainDepth)
         {
+            return;
+        }
+
+        if (IsSummonSkill(skill))
+        {
+            UnitLogic summonSource = FindTraitContextSource(runtime);
+            if (summonSource != null)
+            {
+                ApplyTraitSummon(runtime, skill, summonSource, eventTarget);
+            }
+
             return;
         }
 
@@ -784,7 +1427,7 @@ public sealed class SkillRuntimeManager : MonoBehaviour
 
     private bool IsUsableTraitQualifier(UnitLogic unit)
     {
-        return IsUsableSkillSource(unit) && IsBattlefieldUnit(unit) && !unit.IsSummoned && unit.faction == UnitFaction.Player;
+        return IsUsableSkillSource(unit) && IsBattlefieldUnit(unit) && !unit.IsSummoned;
     }
 
     private string GetTraitTierWarningContext(ActiveTraitTierModel activeTier)
@@ -811,7 +1454,7 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         Debug.LogWarning("[SkillRuntime] Active " + context + " has no SkillID and will not produce a battle effect.");
     }
 
-    private void InvokeSkill(SkillDefinition skill, UnitLogic source, UnitLogic eventTarget)
+    private void InvokeSkill(SkillDefinition skill, UnitLogic source, UnitLogic eventTarget, float firepowerAtCriticalHit = -1f)
     {
         if (skill == null || source == null || resolvingDepth >= MaxSkillChainDepth)
         {
@@ -828,7 +1471,7 @@ public sealed class SkillRuntimeManager : MonoBehaviour
             }
 
             List<UnitLogic> targets = new List<UnitLogic>(scratchTargets);
-            ApplyEffect(skill, source, targets, eventTarget, FormulaContextMode.Source);
+            ApplyEffect(skill, source, targets, eventTarget, FormulaContextMode.Source, firepowerAtCriticalHit);
         }
         finally
         {
@@ -836,8 +1479,18 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         }
     }
 
-    private void ApplyEffect(SkillDefinition skill, UnitLogic source, List<UnitLogic> targets, UnitLogic eventTarget, FormulaContextMode formulaContextMode)
+    private void ApplyEffect(SkillDefinition skill, UnitLogic source, List<UnitLogic> targets, UnitLogic eventTarget, FormulaContextMode formulaContextMode, float firepowerAtCriticalHit = -1f)
     {
+        if (skill != null && skill.TargetType == TargetPlayerFunds)
+        {
+            if (!IsBattleEndGoldTrigger(skill) || !IsGrantFundsMechanism(skill))
+            {
+                WarnInvalidPlayerFundsTargetOnce(skill, "TargetType 106 is reserved for battle-end {GrantFunds,Amount} skills.");
+            }
+
+            return;
+        }
+
         switch (skill.EffectType)
         {
             case EffectModifyAttribute:
@@ -853,7 +1506,10 @@ public sealed class SkillRuntimeManager : MonoBehaviour
                 ApplyDamageEffect(skill, source, targets, AttackDamageTrack.Bayonet, formulaContextMode);
                 break;
             case EffectCustomMechanism:
-                ApplyCustomMechanismEffect(skill, source, targets, formulaContextMode);
+                ApplyCustomMechanismEffect(skill, source, targets, eventTarget, formulaContextMode);
+                break;
+            case EffectFollowupProjectile:
+                ApplyFollowupProjectile(skill, source, eventTarget, firepowerAtCriticalHit);
                 break;
             default:
                 WarnUnsupportedEffectOnce(skill, "unsupported EffectType=" + skill.EffectType + ".");
@@ -885,13 +1541,19 @@ public sealed class SkillRuntimeManager : MonoBehaviour
             case "revive":
             case "reviveunit":
             case "303":
+            case "killstack":
+            case "killstacking":
+            case "305":
+            case "distanceattackamp":
+            case "distanceattackamplifier":
+            case "armorbreak":
                 return true;
             default:
                 return false;
         }
     }
 
-    private void ApplyCustomMechanismEffect(SkillDefinition skill, UnitLogic source, List<UnitLogic> targets, FormulaContextMode formulaContextMode)
+    private void ApplyCustomMechanismEffect(SkillDefinition skill, UnitLogic source, List<UnitLogic> targets, UnitLogic eventTarget, FormulaContextMode formulaContextMode)
     {
         List<string> parts = SplitTopLevel(skill.EffectParams);
         if (parts.Count == 0)
@@ -903,6 +1565,7 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         SkillDefinition parameterView = new SkillDefinition
         {
             SkillID = skill.SkillID,
+            EffectId = skill.EffectId,
             TargetType = skill.TargetType,
             TriggerType = skill.TriggerType,
             EffectType = skill.EffectType,
@@ -931,12 +1594,33 @@ public sealed class SkillRuntimeManager : MonoBehaviour
             case "summon":
             case "summonunit":
             case "302":
-                ApplySummon(parameterView, source, targets);
+                ApplySummon(
+                    parameterView,
+                    source,
+                    eventTarget,
+                    BuildUnitSummonPoolKey(source, parameterView),
+                    source.GetDisplayName());
                 break;
             case "revive":
             case "reviveunit":
             case "303":
                 ApplyRevive(parameterView, source, targets, formulaContextMode);
+                break;
+            case "killstack":
+            case "killstacking":
+            case "305":
+                ApplyKillStack(parameterView, source, eventTarget);
+                break;
+            case "distanceattackamp":
+            case "distanceattackamplifier":
+                ApplyDistanceAttackAmplifier(parameterView, targets);
+                break;
+            case "armorbreak":
+                ApplyArmorBreak(parameterView, source, targets, formulaContextMode);
+                break;
+            case "selfdestruct":
+            case "selfdestruction":
+                ApplySelfDestruct(parameterView, source);
                 break;
             default:
                 WarnUnsupportedEffectOnce(skill, "unknown EffectType=300 mechanism '" + parts[0] + "'.");
@@ -944,18 +1628,582 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         }
     }
 
+    private void ApplySelfDestruct(SkillDefinition skill, UnitLogic source)
+    {
+        if (skill == null || source == null || !source.IsAlive || selfDestructTriggeredUnits.Contains(source))
+        {
+            return;
+        }
+
+        string damageFormula = SingleFormulaParam(skill.EffectParams);
+        if (!TryEvaluateFormulaStrict(damageFormula, source, out float explosionDamage) || explosionDamage <= 0f)
+        {
+            WarnInvalidSelfDestructConfigOnce(skill, "requires a valid positive damage formula.");
+            return;
+        }
+
+        if (!source.HasGridPosition)
+        {
+            WarnInvalidSelfDestructConfigOnce(skill, "requires the source to have a battlefield grid position.");
+            return;
+        }
+
+        List<UnitLogic> targets = new List<UnitLogic>();
+        CollectSelfDestructTargets(source, targets);
+        selfDestructTriggeredUnits.Add(source);
+
+        for (int i = 0; i < targets.Count; i++)
+        {
+            UnitLogic target = targets[i];
+            if (target != null && target.IsAlive)
+            {
+                target.ReceiveDamage(
+                    explosionDamage,
+                    source.firePenPct,
+                    source.firePenFlat,
+                    AttackDamageTrack.Fire,
+                    source);
+            }
+        }
+
+        source.ForceDie();
+    }
+
+    private void CollectSelfDestructTargets(UnitLogic source, List<UnitLogic> result)
+    {
+        result.Clear();
+        if (source == null || !source.HasGridPosition)
+        {
+            return;
+        }
+
+        Vector2Int sourceCell = source.GridPosition;
+        IReadOnlyList<UnitLogic> activeUnits = UnitLogic.ActiveUnits;
+        for (int i = 0; i < activeUnits.Count; i++)
+        {
+            UnitLogic candidate = activeUnits[i];
+            if (candidate == null
+                || !candidate.IsAlive
+                || !candidate.HasGridPosition
+                || !IsHostile(source, candidate)
+                || (!IsBattlefieldUnit(candidate) && !candidate.IsSummoned))
+            {
+                continue;
+            }
+
+            Vector2Int offset = candidate.GridPosition - sourceCell;
+            if (Mathf.Abs(offset.x) <= 1 && Mathf.Abs(offset.y) <= 1)
+            {
+                AddUniqueUnit(result, candidate);
+            }
+        }
+    }
+
+    private bool TryEvaluateFormulaStrict(string formula, UnitLogic source, out float result)
+    {
+        result = 0f;
+        string cleaned = StripOuterBraces(formula);
+        if (string.IsNullOrWhiteSpace(cleaned) || source == null)
+        {
+            return false;
+        }
+
+        bool hasUnknownIdentifier = false;
+        FormulaParser parser = new FormulaParser(cleaned, name =>
+        {
+            if (TryGetStat(source, name, out float value))
+            {
+                return value;
+            }
+
+            hasUnknownIdentifier = true;
+            return 0f;
+        });
+
+        return !hasUnknownIdentifier
+            && parser.TryEvaluate(out result)
+            && !float.IsNaN(result)
+            && !float.IsInfinity(result);
+    }
+
+    private void WarnInvalidSelfDestructConfigOnce(SkillDefinition skill, string message)
+    {
+        string skillId = skill != null && !string.IsNullOrWhiteSpace(skill.SkillID) ? skill.SkillID.Trim() : "<unnamed SelfDestruct>";
+        if (warnedInvalidSelfDestructConfigs.Add(skillId + ":" + message))
+        {
+            Debug.LogWarning("[SkillRuntime] SelfDestruct skill " + skillId + " " + message);
+        }
+    }
+
+    private void ApplyDistanceAttackAmplifier(SkillDefinition skill, List<UnitLogic> targets)
+    {
+        List<string> parts = SplitTopLevel(skill != null ? skill.EffectParams : string.Empty);
+        if (parts.Count < 2)
+        {
+            WarnInvalidDistanceAttackConfigOnce(skill, "needs {DistanceAttackAmp,BonusPerGridPercent,MaxBonusPercent}.");
+            return;
+        }
+
+        float bonusPerGridPercent = ParseFloat(parts[0], -1f);
+        float maxBonusPercent = ParseFloat(parts[1], -1f);
+        if (bonusPerGridPercent <= 0f || maxBonusPercent <= 0f)
+        {
+            WarnInvalidDistanceAttackConfigOnce(skill, "requires positive BonusPerGridPercent and MaxBonusPercent values.");
+            return;
+        }
+
+        string skillId = string.IsNullOrWhiteSpace(skill.SkillID) ? "DistanceAttackAmp" : skill.SkillID.Trim();
+        for (int i = 0; i < targets.Count; i++)
+        {
+            UnitLogic target = targets[i];
+            if (target != null)
+            {
+                target.AddOrUpdateDistanceAttackAmplifier(skillId, bonusPerGridPercent, maxBonusPercent);
+            }
+        }
+    }
+
+    private void ApplyKillStack(SkillDefinition skill, UnitLogic source, UnitLogic killedUnit)
+    {
+        if (source == null
+            || killedUnit == null
+            || !IsHostile(source, killedUnit))
+        {
+            return;
+        }
+
+        List<string> parts = SplitTopLevel(skill != null ? skill.EffectParams : string.Empty);
+        if (parts.Count < 3)
+        {
+            WarnInvalidKillStackConfigOnce(skill, "needs {KillStack,FireBonusPerStack,BayonetBonusPerStack,MaxStacks,CalculationMode}.");
+            return;
+        }
+
+        float fireBonusPerStack = ParseFloat(parts[0], -1f);
+        float bayonetBonusPerStack = ParseFloat(parts[1], -1f);
+        int maxStacks = ParseInt(parts[2], 0);
+        if (fireBonusPerStack < 0f || bayonetBonusPerStack < 0f || maxStacks <= 0)
+        {
+            WarnInvalidKillStackConfigOnce(skill, "requires non-negative percentages and a positive MaxStacks value.");
+            return;
+        }
+
+        if (!TryParseCalculationMode(parts.Count >= 4 ? parts[3] : "BasePercent", out AttributeCalculationMode calculationMode)
+            || calculationMode == AttributeCalculationMode.Flat)
+        {
+            WarnInvalidKillStackConfigOnce(skill, "requires CalculationMode BasePercent or MultiplierPercent.");
+            return;
+        }
+
+        if (!killStackRuntimesByUnit.TryGetValue(source, out Dictionary<string, KillStackRuntime> runtimes))
+        {
+            runtimes = new Dictionary<string, KillStackRuntime>(StringComparer.OrdinalIgnoreCase);
+            killStackRuntimesByUnit[source] = runtimes;
+        }
+
+        string skillId = string.IsNullOrWhiteSpace(skill.SkillID) ? "KillStack" : skill.SkillID.Trim();
+        if (!runtimes.TryGetValue(skillId, out KillStackRuntime runtime))
+        {
+            runtime = new KillStackRuntime(
+                source,
+                skillId,
+                fireBonusPerStack,
+                bayonetBonusPerStack,
+                maxStacks,
+                calculationMode);
+            runtimes.Add(skillId, runtime);
+        }
+
+        if (runtime.StackCount >= runtime.MaxStacks)
+        {
+            return;
+        }
+
+        runtime.StackCount++;
+        UpsertKillStackModifier(runtime, "firedamage", runtime.FireBonusPerStack, runtime.FireModifierIdentity);
+        UpsertKillStackModifier(runtime, "bayonetdamage", runtime.BayonetBonusPerStack, runtime.BayonetModifierIdentity);
+        UnitDetailPanelUI.ResolveInstance()?.RefreshIfShowing(source);
+    }
+
+    private void UpsertKillStackModifier(KillStackRuntime runtime, string statName, float ratePerStack, string identityKey)
+    {
+        if (runtime == null || runtime.Source == null)
+        {
+            return;
+        }
+
+        ActiveStatModifier modifier = FindActiveStatModifier(runtime.Source, identityKey);
+        float contribution;
+        int contributionStacks;
+        if (runtime.CalculationMode == AttributeCalculationMode.MultiplierPercent)
+        {
+            contribution = Mathf.Pow(1f + ratePerStack, runtime.StackCount) - 1f;
+            contributionStacks = 1;
+        }
+        else
+        {
+            contribution = ratePerStack;
+            contributionStacks = runtime.StackCount;
+        }
+
+        if (modifier == null)
+        {
+            modifier = new ActiveStatModifier(
+                runtime.Source,
+                statName,
+                runtime.SourceKey,
+                identityKey,
+                runtime.CalculationMode,
+                contribution,
+                -1f,
+                runtime.MaxStacks,
+                GetOrCreateStatSkillOrder(runtime.SourceKey));
+            activeStatModifiers.Add(modifier);
+        }
+
+        modifier.CalculationMode = runtime.CalculationMode;
+        modifier.SnapshotAmount = contribution;
+        modifier.StackCount = contributionStacks;
+        modifier.MaxStacks = runtime.MaxStacks;
+        modifier.RemainingSeconds = -1f;
+        RebuildStat(runtime.Source, statName);
+    }
+
+    private bool IsSummonSkill(SkillDefinition skill)
+    {
+        List<string> parts = SplitTopLevel(skill != null ? skill.EffectParams : string.Empty);
+        if (parts.Count == 0)
+        {
+            return false;
+        }
+
+        string mechanism = NormalizeKey(parts[0]);
+        return mechanism == "summon" || mechanism == "summonunit" || mechanism == "302";
+    }
+
+    private void ApplyTraitSummon(TraitSkillRuntime runtime, SkillDefinition traitSkill, UnitLogic eventSource, UnitLogic eventTarget)
+    {
+        if (runtime == null || traitSkill == null || eventSource == null)
+        {
+            return;
+        }
+
+        List<string> parts = SplitTopLevel(traitSkill.EffectParams);
+        if (parts.Count == 0)
+        {
+            return;
+        }
+
+        SkillDefinition parameterView = new SkillDefinition
+        {
+            SkillID = traitSkill.SkillID,
+            EffectId = traitSkill.EffectId,
+            TargetType = traitSkill.TargetType,
+            TriggerType = traitSkill.TriggerType,
+            EffectType = traitSkill.EffectType,
+            EffectParams = JoinParams(parts, 1)
+        };
+
+        ApplySummon(
+            parameterView,
+            eventSource,
+            eventTarget,
+            BuildTraitSummonPoolKey(runtime, eventSource, parameterView),
+            GetTraitSummonSourceLabel(runtime));
+    }
+
+    private void ApplySummon(
+        SkillDefinition skill,
+        UnitLogic source,
+        UnitLogic eventTarget,
+        string poolKey,
+        string sourceLabel)
+    {
+        if (source == null)
+        {
+            return;
+        }
+
+        int triggerType = ReadTriggerKind(skill);
+        if (triggerType == TriggerKill
+            && (eventTarget == null || source.IsSummoned || !IsHostile(source, eventTarget)))
+        {
+            return;
+        }
+
+        if (triggerType == TriggerDeath && (!source.HasGridPosition || !IsBattlefieldUnit(source)))
+        {
+            LogSummon(source.faction, sourceLabel, "死亡时不在战场格内，本次丢弃。");
+            return;
+        }
+
+        List<string> parts = SplitTopLevel(skill != null ? skill.EffectParams : string.Empty);
+        if (parts.Count != 4)
+        {
+            WarnInvalidSummonConfigOnce(skill, "needs {Summon,ChessId,Y,X,Z}.");
+            return;
+        }
+
+        string chessId = parts[0].Trim();
+        if (!TryParsePositiveInt(parts[1], out int spawnCount)
+            || !TryParsePositiveInt(parts[2], out int triggersRequired)
+            || !TryParsePositiveInt(parts[3], out int maxActiveCount))
+        {
+            WarnInvalidSummonConfigOnce(skill, "requires a ChessId and positive integer Y, X, Z values.");
+            return;
+        }
+
+        UnitDataManager dataManager = UnitDataManager.Instance;
+        if (dataManager == null || !dataManager.TryGetUnitData(chessId, out UnitLogicDataSO summonedData) || summonedData == null)
+        {
+            WarnInvalidSummonConfigOnce(skill, "references missing summon ChessId '" + chessId + "'.");
+            return;
+        }
+
+        SummonRecipe recipe = new SummonRecipe(skill.SkillID, chessId, triggersRequired, spawnCount, maxActiveCount);
+        string capKey = BuildSummonCapKey(source.faction, chessId);
+        if (!summonTriggerLedger.TryRegisterRecipe(capKey, recipe, out string registrationError))
+        {
+            WarnInvalidSummonConfigOnce(skill, registrationError);
+            return;
+        }
+
+        int activeCount = CountActiveSummons(source.faction, chessId);
+        SummonTriggerAttempt attempt = summonTriggerLedger.RecordEffectiveTrigger(poolKey, capKey, recipe, activeCount);
+        switch (attempt.Kind)
+        {
+            case SummonTriggerAttemptKind.Progress:
+                LogSummon(source.faction, sourceLabel, "触发池 " + attempt.TriggerProgress + "/" + attempt.TriggersRequired + "。");
+                return;
+            case SummonTriggerAttemptKind.CapReached:
+                LogSummon(source.faction, sourceLabel, "触发池达到 " + attempt.TriggersRequired + "/" + attempt.TriggersRequired + "，但 " + chessId + " 已达在场上限 " + maxActiveCount + "，本次丢弃。");
+                return;
+            case SummonTriggerAttemptKind.Invalid:
+                WarnInvalidSummonConfigOnce(skill, "could not record an effective trigger.");
+                return;
+        }
+
+        int spawnedCount = 0;
+        for (int i = 0; i < attempt.RequestedSpawnCount; i++)
+        {
+            if (SpawnSummonedUnit(source, source, chessId, false))
+            {
+                spawnedCount++;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        if (spawnedCount <= 0)
+        {
+            LogSummon(source.faction, sourceLabel, "触发池达到 " + triggersRequired + "/" + triggersRequired + "，但没有可用召唤格，本次丢弃。");
+            return;
+        }
+
+        int activeAfterSpawn = CountActiveSummons(source.faction, chessId);
+        string partialSuffix = spawnedCount < spawnCount ? "，其余名额已丢弃" : string.Empty;
+        LogSummon(source.faction, sourceLabel, "生成 " + spawnedCount + " 个 " + chessId + "（在场 " + activeAfterSpawn + "/" + maxActiveCount + "）" + partialSuffix + "。");
+    }
+
+    private string BuildUnitSummonPoolKey(UnitLogic source, SkillDefinition skill)
+    {
+        string skillId = skill != null && !string.IsNullOrWhiteSpace(skill.SkillID) ? skill.SkillID.Trim() : "Summon";
+        return "Unit:" + (source != null ? source.GetInstanceID().ToString() : "0") + ":" + skillId;
+    }
+
+    private string BuildTraitSummonPoolKey(TraitSkillRuntime runtime, UnitLogic source, SkillDefinition skill)
+    {
+        ActiveTraitTierModel activeTier = runtime != null ? runtime.ActiveTier : null;
+        TraitSO trait = activeTier != null ? activeTier.Trait : null;
+        string traitId = trait != null && !string.IsNullOrWhiteSpace(trait.unionId)
+            ? trait.unionId.Trim()
+            : trait != null ? trait.name : "Trait";
+        string skillId = skill != null && !string.IsNullOrWhiteSpace(skill.SkillID) ? skill.SkillID.Trim() : "Summon";
+        int tierIndex = activeTier != null ? activeTier.ActiveTierIndex : -1;
+        return "Trait:" + (source != null ? source.faction.ToString() : "Unknown") + ":" + traitId + ":" + tierIndex + ":" + skillId;
+    }
+
+    private string GetTraitSummonSourceLabel(TraitSkillRuntime runtime)
+    {
+        ActiveTraitTierModel activeTier = runtime != null ? runtime.ActiveTier : null;
+        TraitSO trait = activeTier != null ? activeTier.Trait : null;
+        string traitName = trait != null && !string.IsNullOrWhiteSpace(trait.traitName)
+            ? trait.traitName
+            : trait != null ? trait.name : "羁绊";
+        return traitName + " 羁绊";
+    }
+
+    private string BuildSummonCapKey(UnitFaction faction, string chessId)
+    {
+        return faction + ":" + (chessId ?? string.Empty).Trim();
+    }
+
+    private int CountActiveSummons(UnitFaction faction, string chessId)
+    {
+        int count = 0;
+        for (int i = summonedUnits.Count - 1; i >= 0; i--)
+        {
+            UnitLogic unit = summonedUnits[i];
+            if (unit == null)
+            {
+                summonedUnits.RemoveAt(i);
+                continue;
+            }
+
+            if (unit.IsAlive
+                && unit.faction == faction
+                && unit.unitDataConfig != null
+                && string.Equals(unit.unitDataConfig.chessId, chessId, StringComparison.OrdinalIgnoreCase))
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    private bool TryParsePositiveInt(string value, out int result)
+    {
+        return int.TryParse(value != null ? value.Trim() : string.Empty, NumberStyles.Integer, CultureInfo.InvariantCulture, out result)
+            && result > 0;
+    }
+
+    private void WarnInvalidSummonConfigOnce(SkillDefinition skill, string message)
+    {
+        string skillId = skill != null && !string.IsNullOrWhiteSpace(skill.SkillID) ? skill.SkillID : "<unnamed Summon>";
+        string warningKey = skillId + ":" + message;
+        if (warnedInvalidSummonConfigs.Add(warningKey))
+        {
+            Debug.LogWarning("[SkillRuntime] Summon " + skillId + " " + message);
+        }
+    }
+
+    private void LogSummon(UnitFaction faction, string sourceLabel, string message)
+    {
+        string factionLabel = faction == UnitFaction.Player ? "玩家" : faction == UnitFaction.Enemy ? "敌方" : "中立";
+        CombatLogManager.LogRaw("<color=#FFB300>【召唤】</color>" + factionLabel + " " + sourceLabel + "：" + message);
+    }
+
+    private void CleanupKillStackEffects()
+    {
+        List<UnitLogic> affectedUnits = new List<UnitLogic>();
+        foreach (KeyValuePair<UnitLogic, Dictionary<string, KillStackRuntime>> unitEntry in killStackRuntimesByUnit)
+        {
+            UnitLogic unit = unitEntry.Key;
+            if (unit == null || unitEntry.Value == null)
+            {
+                continue;
+            }
+
+            foreach (KillStackRuntime runtime in unitEntry.Value.Values)
+            {
+                if (runtime == null)
+                {
+                    continue;
+                }
+
+                RemoveActiveStatModifierByIdentity(unit, runtime.FireModifierIdentity);
+                RemoveActiveStatModifierByIdentity(unit, runtime.BayonetModifierIdentity);
+            }
+
+            affectedUnits.Add(unit);
+        }
+
+        killStackRuntimesByUnit.Clear();
+        for (int i = 0; i < affectedUnits.Count; i++)
+        {
+            UnitLogic unit = affectedUnits[i];
+            RebuildStat(unit, "firedamage");
+            RebuildStat(unit, "bayonetdamage");
+        }
+    }
+
+    private void RemoveActiveStatModifierByIdentity(UnitLogic target, string identityKey)
+    {
+        for (int i = activeStatModifiers.Count - 1; i >= 0; i--)
+        {
+            ActiveStatModifier modifier = activeStatModifiers[i];
+            if (modifier != null && modifier.Target == target && modifier.IdentityKey == identityKey)
+            {
+                activeStatModifiers.RemoveAt(i);
+            }
+        }
+    }
+
+    private void CleanupDistanceAttackAmplifiers()
+    {
+        IReadOnlyList<UnitLogic> activeUnits = UnitLogic.ActiveUnits;
+        for (int i = 0; i < activeUnits.Count; i++)
+        {
+            UnitLogic unit = activeUnits[i];
+            if (unit != null)
+            {
+                unit.ClearDistanceAttackAmplifiers();
+            }
+        }
+    }
+
+    private void WarnInvalidKillStackConfigOnce(SkillDefinition skill, string message)
+    {
+        string skillId = skill != null && !string.IsNullOrWhiteSpace(skill.SkillID) ? skill.SkillID : "<unnamed KillStack>";
+        if (warnedInvalidKillStackConfigs.Add(skillId))
+        {
+            Debug.LogWarning("[SkillRuntime] KillStack " + skillId + " " + message);
+        }
+    }
+
+    private void WarnInvalidDistanceAttackConfigOnce(SkillDefinition skill, string message)
+    {
+        string skillId = skill != null && !string.IsNullOrWhiteSpace(skill.SkillID) ? skill.SkillID : "<unnamed DistanceAttackAmp>";
+        if (warnedInvalidDistanceAttackConfigs.Add(skillId))
+        {
+            Debug.LogWarning("[SkillRuntime] DistanceAttackAmp " + skillId + " " + message);
+        }
+    }
+
+    private static int RoundPositiveDamageBonus(float value)
+    {
+        return Mathf.Max(0, Mathf.FloorToInt(value + 0.5f));
+    }
+
+    private void ApplyFollowupProjectile(SkillDefinition skill, UnitLogic source, UnitLogic originalTarget, float firepowerAtCriticalHit)
+    {
+        if (source == null)
+        {
+            return;
+        }
+
+        float firepowerPercentage = EvaluateFormula(SingleFormulaParam(skill.EffectParams), source, 0f);
+        source.TryLaunchFollowupProjectile(originalTarget, firepowerPercentage, firepowerAtCriticalHit);
+    }
+
     private void ApplyAttributeModifier(SkillDefinition skill, UnitLogic source, List<UnitLogic> targets, FormulaContextMode formulaContextMode)
     {
         List<string> parts = SplitTopLevel(skill.EffectParams);
         if (parts.Count < 2)
         {
-            Debug.LogWarning("[SkillRuntime] EffectType 101 needs {AttributeName,Value,Duration}: " + skill.SkillID);
+            WarnInvalidAttributeConfigOnce(skill, "needs {AttributeName,Value,Duration,CalculationMode,MaxStacks}.");
             return;
         }
 
         string statName = parts[0];
         string amountFormula = parts[1];
         string durationFormula = parts.Count >= 3 ? parts[2] : null;
+        if (!TryParseCalculationMode(parts.Count >= 4 ? parts[3] : null, out AttributeCalculationMode calculationMode))
+        {
+            WarnInvalidAttributeConfigOnce(skill, "has an unknown CalculationMode; use Flat, BasePercent, or MultiplierPercent.");
+            return;
+        }
+
+        int maxStacks = parts.Count >= 5 ? ParseInt(parts[4], 0) : 1;
+        if (maxStacks <= 0)
+        {
+            WarnInvalidAttributeConfigOnce(skill, "requires MaxStacks to be a positive integer.");
+            return;
+        }
+
         float sourceAmount = formulaContextMode == FormulaContextMode.Source ? EvaluateFormula(amountFormula, source, 0f) : 0f;
         float sourceDuration = formulaContextMode == FormulaContextMode.Source && durationFormula != null
             ? EvaluateFormula(durationFormula, source, -1f)
@@ -977,13 +2225,168 @@ public sealed class SkillRuntimeManager : MonoBehaviour
                 ? EvaluateFormula(durationFormula, formulaUnit, -1f)
                 : sourceDuration;
 
-            if (!TryApplyStatDelta(target, statName, amount))
+            if (!IsValidCombatDuration(duration))
+            {
+                WarnInvalidAttributeConfigOnce(skill, "requires Duration to be positive or exactly -1 for the whole battle.");
+                continue;
+            }
+
+            if (!TryGetStat(target, statName, out _))
             {
                 Debug.LogWarning("[SkillRuntime] Unknown stat '" + statName + "' in skill " + skill.SkillID + ".");
                 continue;
             }
 
-            activeStatModifiers.Add(new ActiveStatModifier(target, statName, amount, duration));
+            string normalizedStatName = NormalizeKey(statName);
+            string sourceKey = BuildStatModifierSourceKey(source, skill);
+            string identityKey = sourceKey + "|" + normalizedStatName + "|" + GetSkillEffectIdentity(skill);
+            ActiveStatModifier existing = FindActiveStatModifier(target, identityKey);
+            if (existing == null)
+            {
+                existing = new ActiveStatModifier(
+                    target,
+                    normalizedStatName,
+                    sourceKey,
+                    identityKey,
+                    calculationMode,
+                    amount,
+                    duration,
+                    maxStacks,
+                    GetOrCreateStatSkillOrder(sourceKey));
+                activeStatModifiers.Add(existing);
+            }
+            else
+            {
+                existing.Reapply(calculationMode, amount, duration, maxStacks);
+            }
+
+            RebuildStat(target, normalizedStatName, true);
+        }
+    }
+
+    private bool TryParseCalculationMode(string rawMode, out AttributeCalculationMode mode)
+    {
+        string normalized = NormalizeKey(rawMode);
+        if (string.IsNullOrWhiteSpace(normalized) || normalized == "flat")
+        {
+            mode = AttributeCalculationMode.Flat;
+            return true;
+        }
+
+        if (normalized == "basepercent")
+        {
+            mode = AttributeCalculationMode.BasePercent;
+            return true;
+        }
+
+        if (normalized == "multiplierpercent")
+        {
+            mode = AttributeCalculationMode.MultiplierPercent;
+            return true;
+        }
+
+        mode = AttributeCalculationMode.Flat;
+        return false;
+    }
+
+    private static bool IsValidCombatDuration(float duration)
+    {
+        return duration > 0f || Mathf.Approximately(duration, -1f);
+    }
+
+    private void WarnInvalidAttributeConfigOnce(SkillDefinition skill, string message)
+    {
+        string skillId = skill != null && !string.IsNullOrWhiteSpace(skill.SkillID) ? skill.SkillID.Trim() : "<unnamed Attribute>";
+        if (warnedInvalidAttributeConfigs.Add(skillId + ":" + message))
+        {
+            Debug.LogWarning("[SkillRuntime] Attribute skill " + skillId + " " + message);
+        }
+    }
+
+    private void ApplyArmorBreak(SkillDefinition skill, UnitLogic source, List<UnitLogic> targets, FormulaContextMode formulaContextMode)
+    {
+        List<string> parts = SplitTopLevel(skill != null ? skill.EffectParams : string.Empty);
+        if (parts.Count != 4)
+        {
+            WarnInvalidArmorBreakConfigOnce(skill, "requires {ArmorBreak,ArmorStat,Amount,Duration,MaxStacks}.");
+            return;
+        }
+
+        string statName = NormalizeKey(parts[0]);
+        if (statName != "basearmor" && statName != "armor" && statName != "bayonetarmor")
+        {
+            WarnInvalidArmorBreakConfigOnce(skill, "requires ArmorStat to be BaseArmor or BayonetArmor.");
+            return;
+        }
+
+        string amountFormula = parts[1];
+        string durationFormula = parts[2];
+        int maxStacks = ParseInt(parts[3], 0);
+        if (maxStacks <= 0)
+        {
+            WarnInvalidArmorBreakConfigOnce(skill, "requires MaxStacks to be a positive integer.");
+            return;
+        }
+
+        float sourceAmount = formulaContextMode == FormulaContextMode.Source ? EvaluateFormula(amountFormula, source, 0f) : 0f;
+        float sourceDuration = formulaContextMode == FormulaContextMode.Source ? EvaluateFormula(durationFormula, source, -1f) : -1f;
+        for (int i = 0; i < targets.Count; i++)
+        {
+            UnitLogic target = targets[i];
+            if (target == null)
+            {
+                continue;
+            }
+
+            UnitLogic formulaUnit = GetFormulaContextUnit(formulaContextMode, source, target);
+            float amount = formulaContextMode == FormulaContextMode.Target
+                ? EvaluateFormula(amountFormula, formulaUnit, 0f)
+                : sourceAmount;
+            float duration = formulaContextMode == FormulaContextMode.Target
+                ? EvaluateFormula(durationFormula, formulaUnit, -1f)
+                : sourceDuration;
+            if (amount <= 0f || !IsValidCombatDuration(duration))
+            {
+                WarnInvalidArmorBreakConfigOnce(skill, "requires a positive Amount and a Duration greater than 0 or exactly -1.");
+                continue;
+            }
+
+            string sourceKey = BuildStatModifierSourceKey(source, skill);
+            string identityKey = sourceKey + "|" + statName + "|" + GetSkillEffectIdentity(skill);
+            ActiveArmorBreak existing = FindActiveArmorBreak(target, identityKey);
+            if (existing == null)
+            {
+                activeArmorBreaks.Add(new ActiveArmorBreak(target, statName, identityKey, amount, duration, maxStacks));
+            }
+            else
+            {
+                existing.Reapply(amount, duration, maxStacks);
+            }
+
+            RebuildStat(target, statName);
+        }
+    }
+
+    private ActiveArmorBreak FindActiveArmorBreak(UnitLogic target, string identityKey)
+    {
+        for (int i = 0; i < activeArmorBreaks.Count; i++)
+        {
+            ActiveArmorBreak armorBreak = activeArmorBreaks[i];
+            if (armorBreak != null && armorBreak.Target == target && armorBreak.IdentityKey == identityKey)
+            {
+                return armorBreak;
+            }
+        }
+
+        return null;
+    }
+
+    private void WarnInvalidArmorBreakConfigOnce(SkillDefinition skill, string message)
+    {
+        string skillId = skill != null && !string.IsNullOrWhiteSpace(skill.SkillID) ? skill.SkillID.Trim() : "<unnamed ArmorBreak>";
+        if (warnedInvalidArmorBreakConfigs.Add(skillId + ":" + message))
+        {
+            Debug.LogWarning("[SkillRuntime] ArmorBreak skill " + skillId + " " + message);
         }
     }
 
@@ -999,7 +2402,7 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         string resourceName = NormalizeKey(parts[0]);
         string amountFormula = parts[1];
         int sourceAmount = formulaContextMode == FormulaContextMode.Source
-            ? Mathf.RoundToInt(EvaluateFormula(amountFormula, source, 0f))
+            ? RoundAttributeToInt(EvaluateFormula(amountFormula, source, 0f))
             : 0;
 
         for (int i = 0; i < targets.Count; i++)
@@ -1012,7 +2415,7 @@ public sealed class SkillRuntimeManager : MonoBehaviour
 
             UnitLogic formulaUnit = GetFormulaContextUnit(formulaContextMode, source, target);
             int amount = formulaContextMode == FormulaContextMode.Target
-                ? Mathf.RoundToInt(EvaluateFormula(amountFormula, formulaUnit, 0f))
+                ? RoundAttributeToInt(EvaluateFormula(amountFormula, formulaUnit, 0f))
                 : sourceAmount;
             if (amount <= 0)
             {
@@ -1035,7 +2438,8 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         string amountFormula = SingleFormulaParam(skill.EffectParams);
         float sourceAmount = formulaContextMode == FormulaContextMode.Source ? EvaluateFormula(amountFormula, source, 0f) : 0f;
 
-        DamageType damageType = damageTrack == AttackDamageTrack.Bayonet ? DamageType.Bayonet : DamageType.Fire;
+            float penetrationPercent = damageTrack == AttackDamageTrack.Bayonet ? source.bayonetPenPct : source.firePenPct;
+            float flatPenetration = damageTrack == AttackDamageTrack.Bayonet ? source.bayonetPenFlat : source.firePenFlat;
         for (int i = 0; i < targets.Count; i++)
         {
             UnitLogic target = targets[i];
@@ -1050,7 +2454,7 @@ public sealed class SkillRuntimeManager : MonoBehaviour
                 : sourceAmount;
             if (amount > 0f)
             {
-                target.ReceiveDamage(source, amount, damageType);
+                target.ReceiveDamage(amount, penetrationPercent, flatPenetration, damageTrack, source);
             }
         }
     }
@@ -1058,17 +2462,18 @@ public sealed class SkillRuntimeManager : MonoBehaviour
     private void ApplyTemporaryShield(SkillDefinition skill, UnitLogic source, List<UnitLogic> targets, FormulaContextMode formulaContextMode)
     {
         List<string> parts = SplitTopLevel(skill.EffectParams);
-        if (parts.Count == 0)
+        if (parts.Count != 2)
         {
+            WarnInvalidTemporaryShieldConfigOnce(skill, "requires {Shield,ShieldFormula,DurationSeconds}.");
             return;
         }
 
         string shieldFormula = parts[0];
-        string durationFormula = parts.Count >= 2 ? parts[1] : null;
+        string durationFormula = parts[1];
         int sourceShieldAmount = formulaContextMode == FormulaContextMode.Source
-            ? Mathf.RoundToInt(EvaluateFormula(shieldFormula, source, 0f))
+            ? RoundAttributeToInt(EvaluateFormula(shieldFormula, source, 0f))
             : 0;
-        float sourceDuration = formulaContextMode == FormulaContextMode.Source && durationFormula != null
+        float sourceDuration = formulaContextMode == FormulaContextMode.Source
             ? EvaluateFormula(durationFormula, source, -1f)
             : -1f;
 
@@ -1082,78 +2487,89 @@ public sealed class SkillRuntimeManager : MonoBehaviour
 
             UnitLogic formulaUnit = GetFormulaContextUnit(formulaContextMode, source, target);
             int shieldAmount = formulaContextMode == FormulaContextMode.Target
-                ? Mathf.RoundToInt(EvaluateFormula(shieldFormula, formulaUnit, 0f))
+                ? RoundAttributeToInt(EvaluateFormula(shieldFormula, formulaUnit, 0f))
                 : sourceShieldAmount;
-            float duration = formulaContextMode == FormulaContextMode.Target && durationFormula != null
+            float duration = formulaContextMode == FormulaContextMode.Target
                 ? EvaluateFormula(durationFormula, formulaUnit, -1f)
                 : sourceDuration;
             if (shieldAmount <= 0)
             {
+                WarnInvalidTemporaryShieldConfigOnce(skill, "requires a ShieldFormula that evaluates to a positive value.");
                 continue;
             }
 
-            target.AddTemporaryShield(shieldAmount);
-            activeShields.Add(new ActiveShield(target, shieldAmount, duration));
+            if (duration != -1f && duration <= 0f)
+            {
+                WarnInvalidTemporaryShieldConfigOnce(skill, "requires DurationSeconds to evaluate to a positive value or -1 for the whole battle.");
+                continue;
+            }
+
+            int shieldLayerId = target.AddTemporaryShield(shieldAmount);
+            if (shieldLayerId > 0)
+            {
+                activeShields.Add(new ActiveShield(target, shieldLayerId, duration));
+            }
         }
     }
 
-    private void ApplySummon(SkillDefinition skill, UnitLogic source, List<UnitLogic> anchors)
+    private void WarnInvalidTemporaryShieldConfigOnce(SkillDefinition skill, string message)
     {
-        List<string> parts = SplitTopLevel(skill.EffectParams);
-        if (parts.Count == 0)
+        string skillId = skill != null && !string.IsNullOrWhiteSpace(skill.SkillID) ? skill.SkillID.Trim() : "<unnamed Shield>";
+        if (warnedInvalidTemporaryShieldConfigs.Add(skillId + ":" + message))
         {
-            Debug.LogWarning("[SkillRuntime] EffectType 302 needs {UnitID,Count}: " + skill.SkillID);
-            return;
-        }
-
-        string chessId = parts[0].Trim();
-        int count = parts.Count >= 2 ? Mathf.Max(1, Mathf.RoundToInt(EvaluateFormula(parts[1], source, 1f))) : 1;
-        if (string.IsNullOrWhiteSpace(chessId))
-        {
-            return;
-        }
-
-        for (int anchorIndex = 0; anchorIndex < anchors.Count; anchorIndex++)
-        {
-            UnitLogic anchor = anchors[anchorIndex] != null ? anchors[anchorIndex] : source;
-            for (int i = 0; i < count; i++)
-            {
-                SpawnSummonedUnit(source, anchor, chessId);
-            }
+            Debug.LogWarning("[SkillRuntime] Shield skill " + skillId + " " + message);
         }
     }
 
     private void ApplyRevive(SkillDefinition skill, UnitLogic source, List<UnitLogic> targets, FormulaContextMode formulaContextMode)
     {
         List<string> parts = SplitTopLevel(skill.EffectParams);
-        if (parts.Count == 0)
+        if (parts.Count != 3
+            || !int.TryParse(CleanCell(parts[2]), NumberStyles.Integer, CultureInfo.InvariantCulture, out int maxUses)
+            || maxUses <= 0)
         {
+            WarnInvalidReviveConfigOnce(skill, "requires {Revive,HpFormula,DelaySeconds,Uses} with a positive integer Uses.");
             return;
         }
 
         string hpFormula = parts[0];
-        string delayFormula = parts.Count >= 2 ? parts[1] : null;
-        int sourceHp = Mathf.Max(1, Mathf.RoundToInt(EvaluateFormula(hpFormula, source, source.maxHp)));
-        float sourceDelay = delayFormula != null ? Mathf.Max(0f, EvaluateFormula(delayFormula, source, 0f)) : 0f;
+        string delayFormula = parts[1];
+        bool hasDeadTarget = false;
+        for (int i = 0; i < targets.Count; i++)
+        {
+            if (targets[i] != null && !targets[i].IsAlive)
+            {
+                hasDeadTarget = true;
+                break;
+            }
+        }
+
+        if (!hasDeadTarget || !reviveChargeLedger.TryConsume(source, skill.SkillID, maxUses))
+        {
+            return;
+        }
+
+        int sourceHp = Mathf.Max(1, RoundAttributeToInt(EvaluateFormula(hpFormula, source, source.maxHp)));
+        float sourceDelay = Mathf.Max(0f, EvaluateFormula(delayFormula, source, 0f));
         for (int i = 0; i < targets.Count; i++)
         {
             UnitLogic target = targets[i];
-            if (target == null)
+            if (target == null || target.IsAlive)
             {
                 continue;
             }
 
             UnitLogic formulaUnit = GetFormulaContextUnit(formulaContextMode, source, target);
             int hp = formulaContextMode == FormulaContextMode.Target
-                ? Mathf.Max(1, Mathf.RoundToInt(EvaluateFormula(hpFormula, formulaUnit, formulaUnit.maxHp)))
+                ? Mathf.Max(1, RoundAttributeToInt(EvaluateFormula(hpFormula, formulaUnit, formulaUnit.maxHp)))
                 : sourceHp;
-            float delay = formulaContextMode == FormulaContextMode.Target && delayFormula != null
+            float delay = formulaContextMode == FormulaContextMode.Target
                 ? Mathf.Max(0f, EvaluateFormula(delayFormula, formulaUnit, 0f))
                 : sourceDelay;
 
             if (delay <= 0f)
             {
-                target.ReviveWithHp(hp);
+                ReviveUnit(target, hp);
             }
             else
             {
@@ -1167,30 +2583,60 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         yield return new WaitForSeconds(delay);
         if (target != null && battleActive)
         {
-            target.ReviveWithHp(hp);
+            ReviveUnit(target, hp);
         }
     }
 
-    private void SpawnSummonedUnit(UnitLogic source, UnitLogic anchor, string chessId)
+    private void ReviveUnit(UnitLogic target, int hp)
     {
-        if (source == null || UnitDataManager.Instance == null || GridManager.Instance == null)
+        if (target == null)
         {
             return;
         }
 
-        if (!TryFindSummonCell(anchor != null ? anchor : source, out Vector2Int cell))
+        target.ReviveWithHp(hp);
+        selfDestructTriggeredUnits.Remove(target);
+    }
+
+    private void WarnInvalidReviveConfigOnce(SkillDefinition skill, string message)
+    {
+        string skillId = skill != null && !string.IsNullOrWhiteSpace(skill.SkillID) ? skill.SkillID.Trim() : "<unnamed Revive>";
+        if (warnedInvalidReviveConfigs.Add(skillId + ":" + message))
         {
-            Debug.LogWarning("[SkillRuntime] No empty battlefield cell for summoned unit: " + chessId);
-            return;
+            Debug.LogWarning("[SkillRuntime] Revive skill " + skillId + " " + message);
+        }
+    }
+
+    private bool SpawnSummonedUnit(UnitLogic source, UnitLogic anchor, string chessId, bool warnWhenNoCell = true)
+    {
+        if (source == null || UnitDataManager.Instance == null || GridManager.Instance == null)
+        {
+            return false;
+        }
+
+        if (!UnitDataManager.Instance.TryGetUnitData(chessId, out UnitLogicDataSO summonedData) || summonedData == null)
+        {
+            return false;
+        }
+
+        if (!TryFindSummonCell(anchor != null ? anchor : source, summonedData.SummonCellCapacity, out Vector2Int cell, out int stackIndex))
+        {
+            if (warnWhenNoCell)
+            {
+                Debug.LogWarning("[SkillRuntime] No available battlefield cell for summoned unit: " + chessId);
+            }
+
+            return false;
         }
 
         UnitLogic summoned = UnitDataManager.Instance.SpawnUnitOnBoard(chessId, Vector3.zero, source.faction);
         if (summoned == null)
         {
-            return;
+            return false;
         }
 
         GridManager.Instance.PlaceUnitOnBattlefield(summoned, cell);
+        ApplySummonStackOffset(summoned, stackIndex, summonedData.SummonCellCapacity);
         summoned.SetFaction(source.faction);
         summoned.SetVeteran(false);
         summoned.SetSummoned(true);
@@ -1198,6 +2644,7 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         summoned.ResetForBattle();
         summoned.SetCombatEnabled(GameFlowManager.Instance == null || GameFlowManager.Instance.CurrentState == GameState.Battle);
         RegisterSummonedUnit(summoned);
+        return true;
     }
 
     private void ResolveTargets(int targetType, UnitLogic source, UnitLogic eventTarget, List<UnitLogic> result)
@@ -1462,9 +2909,10 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         return unit.transform.parent == gridManager.battlefieldContainer;
     }
 
-    private bool TryFindSummonCell(UnitLogic anchor, out Vector2Int cell)
+    private bool TryFindSummonCell(UnitLogic anchor, int summonCellCapacity, out Vector2Int cell, out int stackIndex)
     {
         cell = Vector2Int.zero;
+        stackIndex = 0;
         GridManager gridManager = GridManager.Instance;
         if (gridManager == null)
         {
@@ -1487,9 +2935,11 @@ public sealed class SkillRuntimeManager : MonoBehaviour
                     }
 
                     Vector2Int candidate = new Vector2Int(origin.x + x, origin.y + y);
-                    if (gridManager.IsInsideBattlefield(candidate) && !IsAnyBattlefieldCellOccupied(candidate))
+                    if (gridManager.IsInsideBattlefield(candidate)
+                        && TryGetSummonStackIndex(candidate, summonCellCapacity, out int candidateStackIndex))
                     {
                         cell = candidate;
+                        stackIndex = candidateStackIndex;
                         return true;
                     }
                 }
@@ -1499,8 +2949,10 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         return false;
     }
 
-    private bool IsAnyBattlefieldCellOccupied(Vector2Int cell)
+    private bool TryGetSummonStackIndex(Vector2Int cell, int summonCellCapacity, out int stackIndex)
     {
+        stackIndex = 0;
+        int maxCellCapacity = Mathf.Max(1, summonCellCapacity);
         IReadOnlyList<UnitLogic> activeUnits = UnitLogic.ActiveUnits;
         for (int i = 0; i < activeUnits.Count; i++)
         {
@@ -1512,11 +2964,236 @@ public sealed class SkillRuntimeManager : MonoBehaviour
 
             if (unit.GridPosition == cell)
             {
-                return true;
+                if (!unit.IsSummoned)
+                {
+                    return false;
+                }
+
+                stackIndex++;
             }
         }
 
-        return false;
+        return stackIndex < maxCellCapacity;
+    }
+
+    private void ApplySummonStackOffset(UnitLogic summoned, int stackIndex, int summonCellCapacity)
+    {
+        if (summoned == null || summonCellCapacity <= 1)
+        {
+            return;
+        }
+
+        int columnCount = Mathf.CeilToInt(Mathf.Sqrt(summonCellCapacity));
+        int row = stackIndex / columnCount;
+        int column = stackIndex % columnCount;
+        float spacing = 0.24f;
+        float offsetX = (column - (columnCount - 1) * 0.5f) * spacing;
+        float offsetY = (row - (columnCount - 1) * 0.5f) * spacing;
+        summoned.transform.localPosition += new Vector3(offsetX, offsetY, 0f);
+    }
+
+    private string BuildStatModifierSourceKey(UnitLogic source, SkillDefinition skill)
+    {
+        int sourceId = source != null ? source.GetInstanceID() : 0;
+        string skillId = skill != null && !string.IsNullOrWhiteSpace(skill.SkillID)
+            ? skill.SkillID.Trim()
+            : "<unnamed>";
+        return sourceId + "|" + skillId;
+    }
+
+    private string GetSkillEffectIdentity(SkillDefinition skill)
+    {
+        if (skill == null)
+        {
+            return "<unnamed-effect>";
+        }
+
+        if (!string.IsNullOrWhiteSpace(skill.EffectId))
+        {
+            return skill.EffectId.Trim();
+        }
+
+        return skill.EffectParams ?? string.Empty;
+    }
+
+    private int GetOrCreateStatSkillOrder(string sourceKey)
+    {
+        string normalizedKey = sourceKey ?? string.Empty;
+        if (!statSkillOrderBySourceKey.TryGetValue(normalizedKey, out int order))
+        {
+            order = nextStatModifierOrder++;
+            statSkillOrderBySourceKey[normalizedKey] = order;
+        }
+
+        return order;
+    }
+
+    private ActiveStatModifier FindActiveStatModifier(UnitLogic target, string identityKey)
+    {
+        for (int i = 0; i < activeStatModifiers.Count; i++)
+        {
+            ActiveStatModifier modifier = activeStatModifiers[i];
+            if (modifier != null && modifier.Target == target && modifier.IdentityKey == identityKey)
+            {
+                return modifier;
+            }
+        }
+
+        return null;
+    }
+
+    private float GetBattleBaseStat(UnitLogic unit, string normalizedStatName)
+    {
+        if (unit == null)
+        {
+            return 0f;
+        }
+
+        if (!battleBaseStatsByUnit.TryGetValue(unit, out Dictionary<string, float> stats))
+        {
+            stats = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+            battleBaseStatsByUnit[unit] = stats;
+        }
+
+        if (!stats.TryGetValue(normalizedStatName, out float value))
+        {
+            TryGetStat(unit, normalizedStatName, out value);
+            stats[normalizedStatName] = value;
+        }
+
+        return value;
+    }
+
+    private void RebuildStat(UnitLogic target, string normalizedStatName, bool grantCurrentResourceIncrease = false)
+    {
+        if (target == null || string.IsNullOrWhiteSpace(normalizedStatName))
+        {
+            return;
+        }
+
+        float battleBase = GetBattleBaseStat(target, normalizedStatName);
+        List<CombatAttributeSkill> skills = new List<CombatAttributeSkill>();
+        Dictionary<string, List<CombatAttributeContribution>> contributionsBySkill = new Dictionary<string, List<CombatAttributeContribution>>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, int> orderBySkill = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        List<string> skillOrder = new List<string>();
+
+        for (int i = 0; i < activeStatModifiers.Count; i++)
+        {
+            ActiveStatModifier modifier = activeStatModifiers[i];
+            if (modifier == null || modifier.Target != target || modifier.StatName != normalizedStatName)
+            {
+                continue;
+            }
+
+            if (!contributionsBySkill.TryGetValue(modifier.SourceKey, out List<CombatAttributeContribution> contributions))
+            {
+                contributions = new List<CombatAttributeContribution>();
+                contributionsBySkill[modifier.SourceKey] = contributions;
+                orderBySkill[modifier.SourceKey] = modifier.Order;
+                skillOrder.Add(modifier.SourceKey);
+            }
+            else if (modifier.Order < orderBySkill[modifier.SourceKey])
+            {
+                orderBySkill[modifier.SourceKey] = modifier.Order;
+            }
+
+            contributions.Add(new CombatAttributeContribution(
+                modifier.CalculationMode,
+                modifier.SnapshotAmount * modifier.StackCount));
+        }
+
+        skillOrder.Sort((left, right) => orderBySkill[left].CompareTo(orderBySkill[right]));
+
+        for (int i = 0; i < skillOrder.Count; i++)
+        {
+            string skillKey = skillOrder[i];
+            skills.Add(new CombatAttributeSkill(skillKey, contributionsBySkill[skillKey].ToArray()));
+        }
+
+        float result;
+        if (normalizedStatName == "basearmor" || normalizedStatName == "armor" || normalizedStatName == "bayonetarmor")
+        {
+            float armorBreak = 0f;
+            for (int i = 0; i < activeArmorBreaks.Count; i++)
+            {
+                ActiveArmorBreak activeArmorBreak = activeArmorBreaks[i];
+                if (activeArmorBreak != null
+                    && activeArmorBreak.Target == target
+                    && activeArmorBreak.StatName == normalizedStatName)
+                {
+                    armorBreak += activeArmorBreak.SnapshotAmount * activeArmorBreak.StackCount;
+                }
+            }
+
+            result = CombatRuleCalculator.ResolveArmor(battleBase, skills, armorBreak);
+        }
+        else
+        {
+            GetStatLegalRange(normalizedStatName, out float minimum, out float maximum);
+            result = CombatRuleCalculator.ResolveAttribute(
+                battleBase,
+                skills,
+                IsIntegerStat(normalizedStatName),
+                minimum,
+                maximum);
+        }
+
+        TrySetStat(target, normalizedStatName, result, grantCurrentResourceIncrease);
+        UnitDetailPanelUI.ResolveInstance()?.RefreshIfShowing(target);
+    }
+
+    private static bool IsIntegerStat(string normalizedStatName)
+    {
+        switch (normalizedStatName)
+        {
+            case "basehp":
+            case "maxhp":
+            case "hp":
+            case "basearmor":
+            case "armor":
+            case "bayonetarmor":
+            case "firedamage":
+            case "damage":
+            case "firerange":
+            case "attackrange":
+            case "ammo":
+            case "maxammo":
+            case "currentammo":
+            case "ammospeed":
+            case "damageaoe":
+            case "bayonetdamage":
+            case "bayonetrange":
+            case "threatvalue":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static void GetStatLegalRange(string normalizedStatName, out float minimum, out float maximum)
+    {
+        minimum = 0f;
+        maximum = float.PositiveInfinity;
+        switch (normalizedStatName)
+        {
+            case "basehp":
+            case "maxhp":
+            case "hp":
+            case "ammospeed":
+                minimum = 1f;
+                break;
+            case "firespeed":
+            case "attackspeed":
+            case "bayonetspeed":
+                minimum = 0.01f;
+                break;
+            case "critrate":
+                maximum = 1f;
+                break;
+            case "critdamage":
+                minimum = 1f;
+                break;
+        }
     }
 
     private bool TryApplyStatDelta(UnitLogic unit, string statName, float delta)
@@ -1543,6 +3220,10 @@ public sealed class SkillRuntimeManager : MonoBehaviour
             case "maxhp":
             case "hp":
                 value = unit.maxHp;
+                return true;
+            case "currenthp":
+            case "currenthealth":
+                value = unit.CurrentHp;
                 return true;
             case "basearmor":
             case "armor":
@@ -1620,7 +3301,7 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         }
     }
 
-    private bool TrySetStat(UnitLogic unit, string statName, float value)
+    private bool TrySetStat(UnitLogic unit, string statName, float value, bool grantCurrentResourceIncrease = true)
     {
         if (unit == null)
         {
@@ -1632,18 +3313,24 @@ public sealed class SkillRuntimeManager : MonoBehaviour
             case "basehp":
             case "maxhp":
             case "hp":
-                unit.maxHp = Mathf.Max(1, Mathf.RoundToInt(value));
-                if (unit.currentHp > unit.maxHp)
+                int previousMaxHp = unit.maxHp;
+                int nextMaxHp = Mathf.Max(1, RoundAttributeToInt(value));
+                unit.maxHp = nextMaxHp;
+                if (grantCurrentResourceIncrease && nextMaxHp > previousMaxHp)
                 {
-                    unit.currentHp = unit.maxHp;
+                    unit.currentHp = Mathf.Min(nextMaxHp, unit.CurrentHp + (nextMaxHp - previousMaxHp));
+                }
+                else if (unit.currentHp > nextMaxHp)
+                {
+                    unit.currentHp = nextMaxHp;
                 }
                 return true;
             case "basearmor":
             case "armor":
-                unit.armor = Mathf.RoundToInt(value);
+                unit.armor = RoundAttributeToInt(value);
                 return true;
             case "bayonetarmor":
-                unit.bayonetArmor = Mathf.RoundToInt(value);
+                unit.bayonetArmor = RoundAttributeToInt(value);
                 return true;
             case "critrate":
                 unit.critRate = value;
@@ -1653,7 +3340,7 @@ public sealed class SkillRuntimeManager : MonoBehaviour
                 return true;
             case "firedamage":
             case "damage":
-                unit.fireDamage = Mathf.RoundToInt(value);
+                unit.fireDamage = RoundAttributeToInt(value);
                 return true;
             case "firerate":
                 unit.fireRate = value;
@@ -1664,21 +3351,27 @@ public sealed class SkillRuntimeManager : MonoBehaviour
                 return true;
             case "firerange":
             case "attackrange":
-                unit.fireRange = Mathf.RoundToInt(value);
+                unit.fireRange = RoundAttributeToInt(value);
                 return true;
             case "ammo":
             case "maxammo":
-                unit.maxAmmo = Mathf.RoundToInt(value);
-                if (unit.currentAmmo > unit.maxAmmo)
+                int previousMaxAmmo = unit.maxAmmo;
+                int nextMaxAmmo = Mathf.Max(0, RoundAttributeToInt(value));
+                unit.maxAmmo = nextMaxAmmo;
+                if (grantCurrentResourceIncrease && nextMaxAmmo > previousMaxAmmo)
                 {
-                    unit.currentAmmo = unit.maxAmmo;
+                    unit.currentAmmo = Mathf.Min(nextMaxAmmo, unit.currentAmmo + (nextMaxAmmo - previousMaxAmmo));
+                }
+                else if (unit.currentAmmo > nextMaxAmmo)
+                {
+                    unit.currentAmmo = nextMaxAmmo;
                 }
                 return true;
             case "currentammo":
-                unit.currentAmmo = Mathf.RoundToInt(value);
+                unit.currentAmmo = RoundAttributeToInt(value);
                 return true;
             case "ammospeed":
-                unit.ammoSpeed = Mathf.RoundToInt(value);
+                unit.ammoSpeed = RoundAttributeToInt(value);
                 return true;
             case "firepenpct":
                 unit.firePenPct = value;
@@ -1687,16 +3380,16 @@ public sealed class SkillRuntimeManager : MonoBehaviour
                 unit.firePenFlat = value;
                 return true;
             case "damageaoe":
-                unit.damageAoe = Mathf.RoundToInt(value);
+                unit.damageAoe = RoundAttributeToInt(value);
                 return true;
             case "bayonetdamage":
-                unit.bayonetDamage = Mathf.RoundToInt(value);
+                unit.bayonetDamage = RoundAttributeToInt(value);
                 return true;
             case "bayonetspeed":
                 unit.bayonetSpeed = value;
                 return true;
             case "bayonetrange":
-                unit.bayonetRange = Mathf.RoundToInt(value);
+                unit.bayonetRange = RoundAttributeToInt(value);
                 return true;
             case "bayonetpenpct":
                 unit.bayonetPenPct = value;
@@ -1711,11 +3404,16 @@ public sealed class SkillRuntimeManager : MonoBehaviour
                 unit.captureSpeed = value;
                 return true;
             case "threatvalue":
-                unit.threatValue = Mathf.RoundToInt(value);
+                unit.threatValue = RoundAttributeToInt(value);
                 return true;
             default:
                 return false;
         }
+    }
+
+    private static int RoundAttributeToInt(float value)
+    {
+        return (int)CombatRuleCalculator.RoundMidpointAwayFromZero(value);
     }
 
     private float EvaluateFormula(string formula, UnitLogic source, float fallback)
@@ -1752,6 +3450,8 @@ public sealed class SkillRuntimeManager : MonoBehaviour
 
     private void TickTimedRuntimeEffects(float deltaTime)
     {
+        scratchStatRebuildTargets.Clear();
+        scratchStatRebuildNames.Clear();
         for (int i = activeStatModifiers.Count - 1; i >= 0; i--)
         {
             ActiveStatModifier modifier = activeStatModifiers[i];
@@ -1769,9 +3469,36 @@ public sealed class SkillRuntimeManager : MonoBehaviour
             modifier.RemainingSeconds -= deltaTime;
             if (modifier.RemainingSeconds <= 0f)
             {
-                TryApplyStatDelta(modifier.Target, modifier.StatName, -modifier.Amount);
                 activeStatModifiers.RemoveAt(i);
+                QueueStatRebuild(modifier.Target, modifier.StatName);
             }
+        }
+
+        for (int i = activeArmorBreaks.Count - 1; i >= 0; i--)
+        {
+            ActiveArmorBreak armorBreak = activeArmorBreaks[i];
+            if (armorBreak == null || armorBreak.Target == null)
+            {
+                activeArmorBreaks.RemoveAt(i);
+                continue;
+            }
+
+            if (armorBreak.IsPermanentForBattle)
+            {
+                continue;
+            }
+
+            armorBreak.RemainingSeconds -= deltaTime;
+            if (armorBreak.RemainingSeconds <= 0f)
+            {
+                activeArmorBreaks.RemoveAt(i);
+                QueueStatRebuild(armorBreak.Target, armorBreak.StatName);
+            }
+        }
+
+        for (int i = 0; i < scratchStatRebuildTargets.Count; i++)
+        {
+            RebuildStat(scratchStatRebuildTargets[i], scratchStatRebuildNames[i]);
         }
 
         for (int i = activeShields.Count - 1; i >= 0; i--)
@@ -1791,31 +3518,97 @@ public sealed class SkillRuntimeManager : MonoBehaviour
             shield.RemainingSeconds -= deltaTime;
             if (shield.RemainingSeconds <= 0f)
             {
-                shield.Target.RemoveTemporaryShield(shield.Amount);
+                shield.Target.RemoveTemporaryShieldLayer(shield.LayerId);
                 activeShields.RemoveAt(i);
             }
         }
     }
 
+    private void QueueStatRebuild(UnitLogic target, string statName)
+    {
+        if (target == null || string.IsNullOrWhiteSpace(statName))
+        {
+            return;
+        }
+
+        for (int i = 0; i < scratchStatRebuildTargets.Count; i++)
+        {
+            if (scratchStatRebuildTargets[i] == target
+                && string.Equals(scratchStatRebuildNames[i], statName, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+        }
+
+        scratchStatRebuildTargets.Add(target);
+        scratchStatRebuildNames.Add(statName);
+    }
+
     private void CleanupRuntimeEffects()
     {
+        List<UnitLogic> affectedTargets = new List<UnitLogic>();
+        List<string> affectedStats = new List<string>();
         for (int i = activeStatModifiers.Count - 1; i >= 0; i--)
         {
             ActiveStatModifier modifier = activeStatModifiers[i];
             if (modifier != null && modifier.Target != null)
             {
-                TryApplyStatDelta(modifier.Target, modifier.StatName, -modifier.Amount);
+                bool alreadyQueued = false;
+                for (int requestIndex = 0; requestIndex < affectedTargets.Count; requestIndex++)
+                {
+                    if (affectedTargets[requestIndex] == modifier.Target && affectedStats[requestIndex] == modifier.StatName)
+                    {
+                        alreadyQueued = true;
+                        break;
+                    }
+                }
+
+                if (!alreadyQueued)
+                {
+                    affectedTargets.Add(modifier.Target);
+                    affectedStats.Add(modifier.StatName);
+                }
+            }
+        }
+
+        for (int i = activeArmorBreaks.Count - 1; i >= 0; i--)
+        {
+            ActiveArmorBreak armorBreak = activeArmorBreaks[i];
+            if (armorBreak == null || armorBreak.Target == null)
+            {
+                continue;
+            }
+
+            bool alreadyQueued = false;
+            for (int requestIndex = 0; requestIndex < affectedTargets.Count; requestIndex++)
+            {
+                if (affectedTargets[requestIndex] == armorBreak.Target && affectedStats[requestIndex] == armorBreak.StatName)
+                {
+                    alreadyQueued = true;
+                    break;
+                }
+            }
+
+            if (!alreadyQueued)
+            {
+                affectedTargets.Add(armorBreak.Target);
+                affectedStats.Add(armorBreak.StatName);
             }
         }
 
         activeStatModifiers.Clear();
+        activeArmorBreaks.Clear();
+        for (int i = 0; i < affectedTargets.Count; i++)
+        {
+            RebuildStat(affectedTargets[i], affectedStats[i]);
+        }
 
         for (int i = activeShields.Count - 1; i >= 0; i--)
         {
             ActiveShield shield = activeShields[i];
             if (shield != null && shield.Target != null)
             {
-                shield.Target.RemoveTemporaryShield(shield.Amount);
+                shield.Target.RemoveTemporaryShieldLayer(shield.LayerId);
             }
         }
 
@@ -2117,6 +3910,7 @@ public sealed class SkillRuntimeManager : MonoBehaviour
     private sealed class SkillDefinition
     {
         public string SkillID;
+        public string EffectId;
         public int TargetType;
         public string TriggerType;
         public int EffectType;
@@ -2129,6 +3923,7 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         public readonly List<SkillDefinition> SkillDefinitions;
         public readonly List<UnitLogic> QualifyingUnits;
         private readonly Dictionary<string, float> periodicTimes = new Dictionary<string, float>();
+        private readonly Dictionary<string, int> eventCounts = new Dictionary<string, int>();
 
         public TraitSkillRuntime(ActiveTraitTierModel activeTier, List<SkillDefinition> skillDefinitions)
         {
@@ -2150,6 +3945,27 @@ public sealed class SkillRuntimeManager : MonoBehaviour
         public void SetPeriodicTime(string key, float value)
         {
             periodicTimes[key] = Mathf.Max(0f, value);
+        }
+
+        public bool IsQualifyingUnit(UnitLogic unit)
+        {
+            return unit != null && QualifyingUnits.Contains(unit);
+        }
+
+        public int IncrementEventCount(SkillDefinition skill, int triggerType, UnitLogic eventSource)
+        {
+            string key = GetEventKey(skill, triggerType, eventSource);
+            eventCounts.TryGetValue(key, out int count);
+            count++;
+            eventCounts[key] = count;
+            return count;
+        }
+
+        private string GetEventKey(SkillDefinition skill, int triggerType, UnitLogic eventSource)
+        {
+            string skillId = skill != null ? skill.SkillID : string.Empty;
+            int sourceId = eventSource != null ? eventSource.GetInstanceID() : 0;
+            return skillId + "_" + triggerType + "_" + sourceId;
         }
     }
 
@@ -2192,15 +4008,45 @@ public sealed class SkillRuntimeManager : MonoBehaviour
     {
         public readonly UnitLogic Target;
         public readonly string StatName;
-        public readonly float Amount;
+        public readonly string SourceKey;
+        public readonly string IdentityKey;
+        public readonly int Order;
+        public AttributeCalculationMode CalculationMode;
+        public float SnapshotAmount;
+        public int StackCount;
+        public int MaxStacks;
         public float RemainingSeconds;
-        public bool IsPermanentForBattle => RemainingSeconds < 0f;
+        public bool IsPermanentForBattle => Mathf.Approximately(RemainingSeconds, -1f);
 
-        public ActiveStatModifier(UnitLogic target, string statName, float amount, float duration)
+        public ActiveStatModifier(
+            UnitLogic target,
+            string statName,
+            string sourceKey,
+            string identityKey,
+            AttributeCalculationMode calculationMode,
+            float snapshotAmount,
+            float duration,
+            int maxStacks,
+            int order)
         {
             Target = target;
             StatName = statName;
-            Amount = amount;
+            SourceKey = sourceKey;
+            IdentityKey = identityKey;
+            CalculationMode = calculationMode;
+            SnapshotAmount = snapshotAmount;
+            RemainingSeconds = duration;
+            MaxStacks = Mathf.Max(1, maxStacks);
+            StackCount = 1;
+            Order = order;
+        }
+
+        public void Reapply(AttributeCalculationMode calculationMode, float snapshotAmount, float duration, int maxStacks)
+        {
+            CalculationMode = calculationMode;
+            SnapshotAmount = snapshotAmount;
+            MaxStacks = Mathf.Max(1, maxStacks);
+            StackCount = Mathf.Min(StackCount + 1, MaxStacks);
             RemainingSeconds = duration;
         }
     }
@@ -2208,15 +4054,77 @@ public sealed class SkillRuntimeManager : MonoBehaviour
     private sealed class ActiveShield
     {
         public readonly UnitLogic Target;
-        public readonly int Amount;
+        public readonly int LayerId;
         public float RemainingSeconds;
         public bool IsPermanentForBattle => RemainingSeconds < 0f;
 
-        public ActiveShield(UnitLogic target, int amount, float duration)
+        public ActiveShield(UnitLogic target, int layerId, float duration)
         {
             Target = target;
-            Amount = amount;
+            LayerId = layerId;
             RemainingSeconds = duration;
+        }
+    }
+
+    private sealed class ActiveArmorBreak
+    {
+        public readonly UnitLogic Target;
+        public readonly string StatName;
+        public readonly string IdentityKey;
+        public float SnapshotAmount;
+        public int StackCount;
+        public int MaxStacks;
+        public float RemainingSeconds;
+        public bool IsPermanentForBattle => Mathf.Approximately(RemainingSeconds, -1f);
+
+        public ActiveArmorBreak(UnitLogic target, string statName, string identityKey, float snapshotAmount, float duration, int maxStacks)
+        {
+            Target = target;
+            StatName = statName;
+            IdentityKey = identityKey;
+            SnapshotAmount = Mathf.Max(0f, snapshotAmount);
+            RemainingSeconds = duration;
+            MaxStacks = Mathf.Max(1, maxStacks);
+            StackCount = 1;
+        }
+
+        public void Reapply(float snapshotAmount, float duration, int maxStacks)
+        {
+            SnapshotAmount = Mathf.Max(0f, snapshotAmount);
+            MaxStacks = Mathf.Max(1, maxStacks);
+            StackCount = Mathf.Min(StackCount + 1, MaxStacks);
+            RemainingSeconds = duration;
+        }
+    }
+
+    private sealed class KillStackRuntime
+    {
+        public readonly UnitLogic Source;
+        public readonly string SourceKey;
+        public readonly string FireModifierIdentity;
+        public readonly string BayonetModifierIdentity;
+        public readonly float FireBonusPerStack;
+        public readonly float BayonetBonusPerStack;
+        public readonly int MaxStacks;
+        public readonly AttributeCalculationMode CalculationMode;
+        public int StackCount;
+
+        public KillStackRuntime(
+            UnitLogic source,
+            string skillId,
+            float fireBonusPerStack,
+            float bayonetBonusPerStack,
+            int maxStacks,
+            AttributeCalculationMode calculationMode)
+        {
+            Source = source;
+            SourceKey = (source != null ? source.GetInstanceID() : 0) + "|" + (skillId ?? "KillStack");
+            FireModifierIdentity = SourceKey + "|firedamage|KillStack";
+            BayonetModifierIdentity = SourceKey + "|bayonetdamage|KillStack";
+            FireBonusPerStack = Mathf.Max(0f, fireBonusPerStack);
+            BayonetBonusPerStack = Mathf.Max(0f, bayonetBonusPerStack);
+            MaxStacks = Mathf.Max(1, maxStacks);
+            CalculationMode = calculationMode;
         }
     }
 

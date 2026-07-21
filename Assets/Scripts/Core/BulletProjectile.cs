@@ -18,6 +18,9 @@ public class BulletProjectile : MonoBehaviour
     private float speed;
     private float lifeTimer;
     private bool launched;
+    private UnitLogic.ProjectileLaunchContext launchContext;
+    private Vector3 lastFlightDirection;
+    private bool targetTrackingLost;
 
     public void Launch(UnitLogic.ProjectileLaunchContext context)
     {
@@ -26,6 +29,7 @@ public class BulletProjectile : MonoBehaviour
             return;
         }
 
+        launchContext = context;
         attacker = context.attacker;
         target = context.target;
         this.damage = context.damage;
@@ -33,6 +37,9 @@ public class BulletProjectile : MonoBehaviour
         penetrationFlat = context.penetrationFlat;
         damageTrack = context.damageTrack;
         speed = Mathf.Max(0.01f, context.projectileSpeed);
+        Vector3 initialDirection = context.targetPositionAtLaunch - transform.position;
+        lastFlightDirection = initialDirection.sqrMagnitude > 0.000001f ? initialDirection.normalized : Vector3.right;
+        targetTrackingLost = target == null || !target.IsAlive || !target.gameObject.activeInHierarchy;
         lifeTimer = 0f;
         launched = true;
     }
@@ -51,16 +58,23 @@ public class BulletProjectile : MonoBehaviour
             return;
         }
 
-        if (target == null || !target.IsAlive || !target.gameObject.activeInHierarchy)
+        if (!targetTrackingLost && target != null && target.IsAlive && target.gameObject.activeInHierarchy)
         {
-            Destroy(gameObject);
+            Vector3 direction = target.transform.position - transform.position;
+            if (direction.sqrMagnitude > 0.000001f)
+            {
+                lastFlightDirection = direction.normalized;
+            }
+
+            transform.position = Vector3.MoveTowards(
+                transform.position,
+                target.transform.position,
+                speed * Time.deltaTime);
             return;
         }
 
-        transform.position = Vector3.MoveTowards(
-            transform.position,
-            target.transform.position,
-            speed * Time.deltaTime);
+        targetTrackingLost = true;
+        transform.position += lastFlightDirection * (speed * Time.deltaTime);
     }
 
     private void OnTriggerEnter2D(Collider2D other)
@@ -82,7 +96,14 @@ public class BulletProjectile : MonoBehaviour
 
         if (target != null && target.IsAlive && target.gameObject.activeInHierarchy)
         {
-            target.ReceiveDamage(damage, penetrationPct, penetrationFlat, damageTrack, attacker);
+            if (launchContext != null)
+            {
+                launchContext.ResolveHit(target);
+            }
+            else
+            {
+                target.ReceiveDamage(damage, penetrationPct, penetrationFlat, damageTrack, null);
+            }
         }
 
         Destroy(gameObject);
