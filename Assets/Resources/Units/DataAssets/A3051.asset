@@ -13,40 +13,43 @@ MonoBehaviour:
   m_Name: A3051
   m_EditorClassIdentifier: 
   chessId: A3051
-  chessName: "\u88AB\u52A8\u9632\u5FA1-\u68CB\u5B50A\u2605"
+  chessName: "\u9ED1\u5341\u5B57\u5C04\u51FB\u8F66\u2605"
   unitPrefab: {fileID: 0}
   unitSprite: {fileID: 21300000, guid: 073bb17f8a46b524895ebd03c0f7107b, type: 3}
-  unionId: S_001
+  boardSprite: {fileID: 0}
+  unionId: S_008;S_002
   faction: 0
-  playerDirective: 1
+  playerDirective: 0
   unitCost: 1
   unitPrice: 3
   unitRare: 3
   unitTier: 1
+  isShopRecruitable: 1
   unitType: 0
   attackType: 1
-  baseHp: 199
-  baseArmor: 14
-  bayonetArmor: 16
+  baseHp: 77
+  baseArmor: 8
+  bayonetArmor: 7
   critRate: 0.05
   critDamage: 1.5
-  fireDamage: 10
-  fireRate: 0.5
-  fireSpeed: 8
-  fireRange: 2
-  ammo: 18
+  fireDamage: 9
+  fireRate: 1.25
+  fireSpeed: 9
+  fireRange: 3
+  ammo: 10
   ammoSpeed: 1
   firePenPct: 0
   firePenFlat: 0
   damageAoe: 0
-  bayonetId: 
-  bayonetDamage: 6
+  bayonetId: '{A3051_1,A3051_2}'
+  bayonetDamage: 4
   bayonetCost: '[5,0.01]'
-  bayonetSpeed: 1.4
+  bayonetSpeed: 0.95
   bayonetRange: 1
   bayonetPenPct: 0
   bayonetPenFlat: 0
-  moveSpeed: 0.6
-  captureSpeed: 1
-  threatValue: 60
+  moveSpeed: 1
+  captureSpeed: 0.3
+  threatValue: 8
   skillIds: 
+  summonCellCapacity: 1

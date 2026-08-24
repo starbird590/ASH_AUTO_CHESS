@@ -16,6 +16,7 @@ MonoBehaviour:
   chessName: "\u63A8\u8FDB-\u65A5\u5019\u5360\u70B9-\u7CBE\u82F1"
   unitPrefab: {fileID: 0}
   unitSprite: {fileID: 21300000, guid: c871d9e6b3a86fb40976157287b1e0bc, type: 3}
+  boardSprite: {fileID: 0}
   unionId: 
   faction: 1
   playerDirective: 1
@@ -23,6 +24,7 @@ MonoBehaviour:
   unitPrice: 0
   unitRare: 1
   unitTier: 2
+  isShopRecruitable: 0
   unitType: 0
   attackType: 1
   baseHp: 67
@@ -50,3 +52,4 @@ MonoBehaviour:
   captureSpeed: 1.2
   threatValue: 5
   skillIds: 
+  summonCellCapacity: 4

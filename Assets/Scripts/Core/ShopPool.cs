@@ -49,6 +49,7 @@ public sealed class ShopPool
             if (unitData.faction != 0
                 || unitData.unitTier != 1
                 || unitData.unitPrice <= 0
+                || !unitData.isShopRecruitable
                 || !seenChessIds.Add(chessId))
             {
                 continue;

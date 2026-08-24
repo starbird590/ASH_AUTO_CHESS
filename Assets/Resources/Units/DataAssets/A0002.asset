@@ -1,0 +1,55 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f33b239c613ade24a9d800c37ca04449, type: 3}
+  m_Name: A0002
+  m_EditorClassIdentifier: 
+  chessId: A0002
+  chessName: "\u81EA\u7206\u5361\u8F662"
+  unitPrefab: {fileID: 0}
+  unitSprite: {fileID: 0}
+  boardSprite: {fileID: 0}
+  unionId: 
+  faction: 0
+  playerDirective: 0
+  unitCost: 0
+  unitPrice: 0
+  unitRare: 0
+  unitTier: 0
+  isShopRecruitable: 0
+  unitType: 0
+  attackType: 3
+  baseHp: 100
+  baseArmor: 0
+  bayonetArmor: 0
+  critRate: 0
+  critDamage: 0
+  fireDamage: 20
+  fireRate: 0
+  fireSpeed: 0
+  fireRange: 0
+  ammo: 0
+  ammoSpeed: 1
+  firePenPct: 0
+  firePenFlat: 0
+  damageAoe: 0
+  bayonetId: A_000102
+  bayonetDamage: 1
+  bayonetCost: '[5,0.01]'
+  bayonetSpeed: 0
+  bayonetRange: 1
+  bayonetPenPct: 0
+  bayonetPenFlat: 0
+  moveSpeed: 3
+  captureSpeed: 0
+  threatValue: 50
+  skillIds: 
+  summonCellCapacity: 4

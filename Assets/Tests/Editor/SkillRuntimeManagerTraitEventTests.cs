@@ -40,6 +40,8 @@ public sealed class SkillRuntimeManagerTraitEventTests
         Assert.AreEqual(3, IncrementEventCount(runtime, artillerySkill, 5, firstArtillery));
         Assert.AreEqual(1, IncrementEventCount(runtime, anotherSkill, 5, firstArtillery));
         Assert.AreEqual(1, IncrementEventCount(runtime, artillerySkill, 7, firstArtillery));
+        Assert.AreEqual(1, IncrementEventCount(runtime, artillerySkill, 14, firstArtillery));
+        Assert.AreEqual(2, IncrementEventCount(runtime, artillerySkill, 14, firstArtillery));
     }
 
     [Test]

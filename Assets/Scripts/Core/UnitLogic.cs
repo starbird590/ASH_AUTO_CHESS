@@ -53,12 +53,17 @@ public sealed class UnitLogic : MonoBehaviour
     public static IReadOnlyList<UnitLogic> ActiveUnits => activeUnits;
 
     public static event Action<UnitLogic, UnitLogic, int, AttackDamageTrack> UnitDamaged;
+    public static event Action<UnitLogic, UnitLogic, int, AttackDamageTrack> NormalAttackHitResolved;
     public static event Action<UnitLogic, UnitLogic> UnitDied;
     public static event Action<UnitLogic, UnitLogic> UnitKilled;
     public static event Action<UnitLogic, UnitLogic> FireAttackPerformed;
     public static event Action<UnitLogic, UnitLogic> BayonetAttackPerformed;
     public static event Action<UnitLogic, UnitLogic, AttackDamageTrack, float> CriticalAttackResolved;
     public static event Action<UnitLogic, UnitLogic> HostileContacted;
+
+    private readonly List<UnitLogic> scratchMultiTargetShotTargets = new List<UnitLogic>();
+    private readonly List<FireShotPlan> scratchMultiTargetShotPlans = new List<FireShotPlan>();
+    private readonly List<FireShotPlan> scratchFallbackFireShotPlans = new List<FireShotPlan>();
 
     [Header("Static Table Data")]
     public UnitLogicDataSO unitDataConfig;
@@ -153,6 +158,9 @@ public sealed class UnitLogic : MonoBehaviour
     [SerializeField] private bool runtimeInBayonetMode;
     [SerializeField] private bool runtimeIsSummoned;
     [SerializeField] private int runtimeTemporaryShield;
+    [SerializeField] private float runtimeStunRemainingSeconds;
+    [SerializeField] private float runtimeControlImmunityEndTime;
+    [SerializeField] private bool runtimeControlImmunityUntilBattleEnd;
 
     private readonly List<TemporaryShieldLayer> temporaryShieldLayers = new List<TemporaryShieldLayer>();
     private readonly Dictionary<string, float> independentAmpModifiers = new Dictionary<string, float>();
@@ -164,6 +172,11 @@ public sealed class UnitLogic : MonoBehaviour
     private UnitLogic currentTarget;
     private float attackCooldown;
     private float targetSearchCooldown;
+    private bool fixedChargeActive;
+    private bool fixedChargeUsesBattlefieldSpace;
+    private Vector3 fixedChargeDestination;
+    private float fixedChargeSpeed;
+    private Action<bool> fixedChargeCompleted;
     private bool runtimeValuesInitialized;
     private bool hasTriggeredBayonetContact;
     private bool commitToCurrentTargetUntilResolved;
@@ -446,6 +459,13 @@ public sealed class UnitLogic : MonoBehaviour
     public bool IsPositionLocked => isPositionLocked;
     public bool IsSummoned => runtimeIsSummoned;
     public bool IsCombatEnabled => isCombatEnabled;
+    public bool IsStunned => runtimeStunRemainingSeconds > 0f;
+    public bool IsControlImmune => runtimeControlImmunityUntilBattleEnd || runtimeControlImmunityEndTime > Time.time;
+    public bool IsFixedCharging => fixedChargeActive;
+    public float StunRemainingSeconds => Mathf.Max(0f, runtimeStunRemainingSeconds);
+    public float ControlImmunityRemainingSeconds => runtimeControlImmunityUntilBattleEnd
+        ? -1f
+        : Mathf.Max(0f, runtimeControlImmunityEndTime - Time.time);
     public bool HasGridPosition => hasGridPosition;
     public Vector2Int GridPosition => gridPosition;
     public int TemporaryShield => runtimeTemporaryShield;
@@ -471,6 +491,7 @@ public sealed class UnitLogic : MonoBehaviour
 
     private void OnDisable()
     {
+        CancelFixedCharge(false);
         activeUnits.Remove(this);
     }
 
@@ -487,6 +508,18 @@ public sealed class UnitLogic : MonoBehaviour
     private void Update()
     {
         if (!CanTickCombat())
+        {
+            return;
+        }
+
+        TickStun(Time.deltaTime);
+        if (fixedChargeActive)
+        {
+            TickFixedCharge(Time.deltaTime);
+            return;
+        }
+
+        if (IsStunned)
         {
             return;
         }
@@ -549,6 +582,8 @@ public sealed class UnitLogic : MonoBehaviour
 
         runtimeCurrentHp = runtimeMaxHp;
         runtimeIsSummoned = false;
+        ClearStun();
+        ClearControlImmunity();
         ClearTemporaryShields();
         runtimeValuesInitialized = true;
     }
@@ -693,6 +728,7 @@ public sealed class UnitLogic : MonoBehaviour
         isCombatEnabled = enabled;
         if (!enabled)
         {
+            CancelFixedCharge(false);
             currentTarget = null;
             attackCooldown = 0f;
             targetSearchCooldown = 0f;
@@ -742,6 +778,137 @@ public sealed class UnitLogic : MonoBehaviour
     public void SetCurrentHp(int hp)
     {
         currentHp = hp;
+    }
+
+    public void ApplyStun(float durationSeconds)
+    {
+        if (IsAlive && !IsControlImmune && durationSeconds > 0f)
+        {
+            runtimeStunRemainingSeconds = Mathf.Max(runtimeStunRemainingSeconds, durationSeconds);
+        }
+    }
+
+    public void ClearStun()
+    {
+        runtimeStunRemainingSeconds = 0f;
+    }
+
+    public bool ApplyControlImmunity(float durationSeconds)
+    {
+        bool lastsUntilBattleEnd = Mathf.Approximately(durationSeconds, -1f);
+        if (!IsAlive || (!lastsUntilBattleEnd && durationSeconds <= 0f))
+        {
+            return false;
+        }
+
+        ClearStun();
+        if (lastsUntilBattleEnd)
+        {
+            runtimeControlImmunityUntilBattleEnd = true;
+            runtimeControlImmunityEndTime = 0f;
+        }
+        else if (!runtimeControlImmunityUntilBattleEnd)
+        {
+            runtimeControlImmunityEndTime = Mathf.Max(runtimeControlImmunityEndTime, Time.time + durationSeconds);
+        }
+
+        return true;
+    }
+
+    public void ClearControlImmunity()
+    {
+        runtimeControlImmunityEndTime = 0f;
+        runtimeControlImmunityUntilBattleEnd = false;
+    }
+
+    public bool TryBeginFixedCharge(Vector3 destinationWorldPosition, float speedInGridCellsPerSecond, Action<bool> onCompleted)
+    {
+        if (!CanTickCombat() || fixedChargeActive || speedInGridCellsPerSecond <= 0f)
+        {
+            return false;
+        }
+
+        GridManager gridManager = GridManager.Instance;
+        Transform battlefield = gridManager != null ? gridManager.battlefieldContainer : null;
+        fixedChargeUsesBattlefieldSpace = battlefield != null;
+        fixedChargeDestination = fixedChargeUsesBattlefieldSpace
+            ? battlefield.InverseTransformPoint(destinationWorldPosition)
+            : destinationWorldPosition;
+        fixedChargeDestination.z = fixedChargeUsesBattlefieldSpace
+            ? battlefield.InverseTransformPoint(transform.position).z
+            : transform.position.z;
+
+        Vector3 currentChargePosition = fixedChargeUsesBattlefieldSpace
+            ? battlefield.InverseTransformPoint(transform.position)
+            : transform.position;
+        if (Vector2.SqrMagnitude((Vector2)(currentChargePosition - fixedChargeDestination)) <= 0.00000001f)
+        {
+            onCompleted?.Invoke(true);
+            return true;
+        }
+
+        fixedChargeSpeed = speedInGridCellsPerSecond;
+        fixedChargeCompleted = onCompleted;
+        fixedChargeActive = true;
+        currentTarget = null;
+        commitToCurrentTargetUntilResolved = false;
+        return true;
+    }
+
+    private void TickFixedCharge(float deltaTime)
+    {
+        if (!fixedChargeActive)
+        {
+            return;
+        }
+
+        GridManager gridManager = GridManager.Instance;
+        Transform battlefield = gridManager != null ? gridManager.battlefieldContainer : null;
+        if (fixedChargeUsesBattlefieldSpace && battlefield == null)
+        {
+            CancelFixedCharge(false);
+            return;
+        }
+
+        Vector3 currentPosition = fixedChargeUsesBattlefieldSpace
+            ? battlefield.InverseTransformPoint(transform.position)
+            : transform.position;
+        Vector3 nextPosition = Vector3.MoveTowards(
+            currentPosition,
+            fixedChargeDestination,
+            fixedChargeSpeed * Mathf.Max(0f, deltaTime));
+        transform.position = fixedChargeUsesBattlefieldSpace
+            ? battlefield.TransformPoint(nextPosition)
+            : nextPosition;
+
+        if (Vector2.SqrMagnitude((Vector2)(nextPosition - fixedChargeDestination)) <= 0.00000001f)
+        {
+            transform.position = fixedChargeUsesBattlefieldSpace
+                ? battlefield.TransformPoint(fixedChargeDestination)
+                : fixedChargeDestination;
+            CompleteFixedCharge(true);
+        }
+    }
+
+    private void CancelFixedCharge(bool reachedDestination)
+    {
+        if (!fixedChargeActive)
+        {
+            return;
+        }
+
+        CompleteFixedCharge(reachedDestination);
+    }
+
+    private void CompleteFixedCharge(bool reachedDestination)
+    {
+        Action<bool> callback = fixedChargeCompleted;
+        fixedChargeActive = false;
+        fixedChargeUsesBattlefieldSpace = false;
+        fixedChargeDestination = Vector3.zero;
+        fixedChargeSpeed = 0f;
+        fixedChargeCompleted = null;
+        callback?.Invoke(reachedDestination);
     }
 
     public int AddTemporaryShield(int amount)
@@ -800,6 +967,7 @@ public sealed class UnitLogic : MonoBehaviour
 
     public void ReviveWithHp(int hp)
     {
+        ClearStun();
         runtimeCurrentHp = Mathf.Clamp(hp, 1, runtimeMaxHp);
         if (!gameObject.activeSelf)
         {
@@ -820,6 +988,7 @@ public sealed class UnitLogic : MonoBehaviour
             return;
         }
 
+        ClearStun();
         ClearTemporaryShields();
         runtimeCurrentHp = 0;
         Die(null);
@@ -1099,7 +1268,7 @@ public sealed class UnitLogic : MonoBehaviour
         ReceiveDamage(incomingDamage, penetrationPct, penetrationFlat, ConvertDamageType(damageType), null);
     }
 
-    public int ReceiveDamage(float incomingDamage, float penetrationPct, float penetrationFlat, AttackDamageTrack damageTrack, UnitLogic attacker)
+    public int ReceiveDamage(float incomingDamage, float penetrationPct, float penetrationFlat, AttackDamageTrack damageTrack, UnitLogic attacker, bool isNormalAttackHit = false)
     {
         if (currentHp <= 0)
         {
@@ -1115,7 +1284,11 @@ public sealed class UnitLogic : MonoBehaviour
             currentHp -= applied.HealthDamage;
         }
 
-        if (applied.ActualDamage > 0)
+        if (isNormalAttackHit && currentHp > 0)
+        {
+            NormalAttackHitResolved?.Invoke(this, attacker, applied.ActualDamage, damageTrack);
+        }
+        else if (applied.ActualDamage > 0)
         {
             UnitDamaged?.Invoke(this, attacker, applied.ActualDamage, damageTrack);
         }
@@ -1289,6 +1462,14 @@ public sealed class UnitLogic : MonoBehaviour
         return GameFlowManager.Instance == null || GameFlowManager.Instance.CurrentState == GameState.Battle;
     }
 
+    private void TickStun(float deltaTime)
+    {
+        if (runtimeStunRemainingSeconds > 0f)
+        {
+            runtimeStunRemainingSeconds = Mathf.Max(0f, runtimeStunRemainingSeconds - deltaTime);
+        }
+    }
+
     private void TickAttack()
     {
         attackCooldown -= Time.deltaTime;
@@ -1342,17 +1523,81 @@ public sealed class UnitLogic : MonoBehaviour
             return;
         }
 
-        DistanceAttackSnapshot distanceSnapshot = CaptureDistanceAttackSnapshot(target);
-        float outgoingDamage = fireDamage * distanceSnapshot.DamageMultiplier;
-        bool projectileLaunched = false;
-        if (bulletPrefab != null)
+        SkillRuntimeManager skillRuntime = SkillRuntimeManager.Instance;
+        int maxTargetCount = 1;
+        float firepowerPercentage = 100f;
+        if (skillRuntime != null)
         {
-            projectileLaunched = SpawnProjectileVisual(target, outgoingDamage, AttackDamageTrack.Fire, true, distanceSnapshot);
+            skillRuntime.TryConsumeMultiTargetShot(this, out maxTargetCount, out firepowerPercentage);
         }
 
-        if (!projectileLaunched)
+        CollectMultiTargetShotTargets(target, maxTargetCount, scratchMultiTargetShotTargets);
+
+        int bounceCount = 0;
+        float bounceDamage = 0f;
+        bool hasBounceShot = skillRuntime != null
+            && skillRuntime.TryConsumeBounceShot(this, out bounceCount, out bounceDamage);
+        float damageRatio = firepowerPercentage * 0.01f;
+        float firepowerAtShot = fireDamage;
+        scratchMultiTargetShotPlans.Clear();
+        for (int i = 0; i < scratchMultiTargetShotTargets.Count; i++)
         {
-            ResolveNormalAttackHit(target, outgoingDamage, firePenPct, firePenFlat, AttackDamageTrack.Fire, distanceSnapshot);
+            UnitLogic shotTarget = scratchMultiTargetShotTargets[i];
+            if (shotTarget == null || !shotTarget.IsAlive)
+            {
+                continue;
+            }
+
+            DistanceAttackSnapshot distanceSnapshot = CaptureDistanceAttackSnapshot(shotTarget);
+            float outgoingDamage = firepowerAtShot * damageRatio * distanceSnapshot.DamageMultiplier;
+            BounceProjectileContext bounceContext = hasBounceShot
+                ? new BounceProjectileContext(bounceCount, bounceDamage, shotTarget)
+                : null;
+            scratchMultiTargetShotPlans.Add(new FireShotPlan(
+                shotTarget,
+                outgoingDamage,
+                distanceSnapshot,
+                bounceContext));
+        }
+
+        scratchFallbackFireShotPlans.Clear();
+        for (int i = 0; i < scratchMultiTargetShotPlans.Count; i++)
+        {
+            FireShotPlan shotPlan = scratchMultiTargetShotPlans[i];
+            if (shotPlan.Target == null || !shotPlan.Target.IsAlive)
+            {
+                continue;
+            }
+
+            bool projectileLaunched = false;
+            if (bulletPrefab != null)
+            {
+                projectileLaunched = SpawnProjectileVisual(
+                    shotPlan.Target,
+                    shotPlan.OutgoingDamage,
+                    AttackDamageTrack.Fire,
+                    true,
+                    shotPlan.DistanceSnapshot,
+                    shotPlan.BounceContext);
+            }
+
+            if (!projectileLaunched)
+            {
+                ResolveNormalAttackHit(
+                    shotPlan.Target,
+                    shotPlan.OutgoingDamage,
+                    firePenPct,
+                    firePenFlat,
+                    AttackDamageTrack.Fire,
+                    shotPlan.DistanceSnapshot);
+                scratchFallbackFireShotPlans.Add(shotPlan);
+            }
+        }
+
+        for (int i = 0; i < scratchFallbackFireShotPlans.Count; i++)
+        {
+            FireShotPlan shotPlan = scratchFallbackFireShotPlans[i];
+            TryLaunchBounceProjectile(shotPlan.Target, shotPlan.BounceContext);
         }
     }
 
@@ -1446,11 +1691,14 @@ public sealed class UnitLogic : MonoBehaviour
         if (context.canCrit)
         {
             ResolveNormalAttackHit(target, context.damage, context.penetrationPct, context.penetrationFlat, context.damageTrack, context.distanceSnapshot);
-            return;
+        }
+        else
+        {
+            int finalDamage = target.ReceiveDamage(context.damage, context.penetrationPct, context.penetrationFlat, context.damageTrack, this, true);
+            LogDistanceAttackSnapshot(context.distanceSnapshot, target, finalDamage);
         }
 
-        int finalDamage = target.ReceiveDamage(context.damage, context.penetrationPct, context.penetrationFlat, context.damageTrack, this);
-        LogDistanceAttackSnapshot(context.distanceSnapshot, target, finalDamage);
+        TryLaunchBounceProjectile(target, context.bounceContext);
     }
 
     private void ResolveNormalAttackHit(UnitLogic target, float baseDamage, float penetrationPct, float penetrationFlat, AttackDamageTrack damageTrack, DistanceAttackSnapshot distanceSnapshot)
@@ -1463,7 +1711,7 @@ public sealed class UnitLogic : MonoBehaviour
         float firepowerAtCriticalHit = fireDamage;
         bool isCritical;
         float outgoingDamage = RollCriticalDamage(baseDamage, out isCritical);
-        int finalDamage = target.ReceiveDamage(outgoingDamage, penetrationPct, penetrationFlat, damageTrack, this);
+        int finalDamage = target.ReceiveDamage(outgoingDamage, penetrationPct, penetrationFlat, damageTrack, this, true);
         LogDistanceAttackSnapshot(distanceSnapshot, target, finalDamage);
         if (isCritical)
         {
@@ -1471,11 +1719,73 @@ public sealed class UnitLogic : MonoBehaviour
         }
     }
 
-    private bool SpawnProjectileVisual(UnitLogic target, float outgoingDamage, AttackDamageTrack damageTrack, bool canCrit, DistanceAttackSnapshot distanceSnapshot)
+    private void TryLaunchBounceProjectile(UnitLogic currentTarget, BounceProjectileContext bounceContext)
+    {
+        if (currentTarget == null || bounceContext == null || bounceContext.RemainingBounces <= 0)
+        {
+            return;
+        }
+
+        UnitLogic nextTarget = FindBounceTarget(currentTarget, bounceContext.HitTargets);
+        if (nextTarget == null)
+        {
+            return;
+        }
+
+        bounceContext.RemainingBounces--;
+        bounceContext.HitTargets.Add(nextTarget);
+        DistanceAttackSnapshot bounceSnapshot = new DistanceAttackSnapshot(0f, 1f);
+        if (bulletPrefab != null)
+        {
+            SpawnProjectileVisual(nextTarget, bounceContext.BounceDamage, AttackDamageTrack.Fire, true, bounceSnapshot, bounceContext);
+            return;
+        }
+
+        ResolveNormalAttackHit(nextTarget, bounceContext.BounceDamage, firePenPct, firePenFlat, AttackDamageTrack.Fire, bounceSnapshot);
+        TryLaunchBounceProjectile(nextTarget, bounceContext);
+    }
+
+    private UnitLogic FindBounceTarget(UnitLogic currentTarget, List<UnitLogic> hitTargets)
+    {
+        UnitLogic nearestNewTarget = null;
+        float nearestNewDistance = float.MaxValue;
+        UnitLogic nearestRepeatedTarget = null;
+        float nearestRepeatedDistance = float.MaxValue;
+        IReadOnlyList<UnitLogic> units = ActiveUnits;
+        for (int i = 0; i < units.Count; i++)
+        {
+            UnitLogic candidate = units[i];
+            if (candidate == null
+                || candidate == this
+                || candidate == currentTarget
+                || !candidate.IsAlive
+                || !IsHostileTo(candidate))
+            {
+                continue;
+            }
+
+            float distance = Vector2.Distance(currentTarget.transform.position, candidate.transform.position);
+            bool wasHit = hitTargets != null && hitTargets.Contains(candidate);
+            if (!wasHit && distance < nearestNewDistance)
+            {
+                nearestNewTarget = candidate;
+                nearestNewDistance = distance;
+            }
+            else if (wasHit && distance < nearestRepeatedDistance)
+            {
+                nearestRepeatedTarget = candidate;
+                nearestRepeatedDistance = distance;
+            }
+        }
+
+        return nearestNewTarget != null ? nearestNewTarget : nearestRepeatedTarget;
+    }
+
+    private bool SpawnProjectileVisual(UnitLogic target, float outgoingDamage, AttackDamageTrack damageTrack, bool canCrit, DistanceAttackSnapshot distanceSnapshot, BounceProjectileContext bounceContext = null)
     {
         Vector3 spawnPosition = firePoint != null ? firePoint.position : transform.position;
         GameObject projectileObject = Instantiate(bulletPrefab, spawnPosition, Quaternion.identity);
-        ProjectileLaunchContext context = new ProjectileLaunchContext(this, target, outgoingDamage, fireSpeed, firePenPct, firePenFlat, damageTrack, canCrit, distanceSnapshot);
+        ProjectileLaunchContext context = new ProjectileLaunchContext(this, target, outgoingDamage, fireSpeed, firePenPct, firePenFlat, damageTrack, canCrit, distanceSnapshot, bounceContext);
         return TryInvokeProjectileMethod(projectileObject, "Initialize", context)
             || TryInvokeProjectileMethod(projectileObject, "Setup", context)
             || TryInvokeProjectileMethod(projectileObject, "Launch", context);
@@ -1715,6 +2025,61 @@ public sealed class UnitLogic : MonoBehaviour
         return FindBestTarget(GetCurrentAttackRange());
     }
 
+    private void CollectMultiTargetShotTargets(UnitLogic primaryTarget, int maxTargetCount, List<UnitLogic> results)
+    {
+        if (results == null)
+        {
+            return;
+        }
+
+        results.Clear();
+        if (primaryTarget == null || !primaryTarget.IsAlive)
+        {
+            return;
+        }
+
+        results.Add(primaryTarget);
+        int targetLimit = Mathf.Max(1, maxTargetCount);
+        while (results.Count < targetLimit)
+        {
+            UnitLogic bestTarget = null;
+            float bestScore = float.MinValue;
+            for (int i = 0; i < activeUnits.Count; i++)
+            {
+                UnitLogic candidate = activeUnits[i];
+                if (candidate == null
+                    || candidate == this
+                    || !candidate.IsAlive
+                    || !IsHostileTo(candidate)
+                    || !CanTargetUnitType(candidate)
+                    || results.Contains(candidate))
+                {
+                    continue;
+                }
+
+                float distance = Vector2.Distance(transform.position, candidate.transform.position);
+                if (distance > fireRange)
+                {
+                    continue;
+                }
+
+                float score = GetAttackTargetPriorityScore(candidate, distance);
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    bestTarget = candidate;
+                }
+            }
+
+            if (bestTarget == null)
+            {
+                break;
+            }
+
+            results.Add(bestTarget);
+        }
+    }
+
     private UnitLogic FindBestTarget(float maxDistance)
     {
         UnitLogic bestTarget = null;
@@ -1733,9 +2098,7 @@ public sealed class UnitLogic : MonoBehaviour
                 continue;
             }
 
-            float score = faction == UnitFaction.Player && runtimePlayerDirective == PlayerDirective.PushLine
-                ? -distance + UnityEngine.Random.Range(0f, 0.01f)
-                : candidate.threatValue * 1000f - distance + UnityEngine.Random.Range(0f, 0.01f);
+            float score = GetAttackTargetPriorityScore(candidate, distance);
             if (score > bestScore)
             {
                 bestScore = score;
@@ -1744,6 +2107,13 @@ public sealed class UnitLogic : MonoBehaviour
         }
 
         return bestTarget;
+    }
+
+    private float GetAttackTargetPriorityScore(UnitLogic candidate, float distance)
+    {
+        return faction == UnitFaction.Player && runtimePlayerDirective == PlayerDirective.PushLine
+            ? -distance + UnityEngine.Random.Range(0f, 0.01f)
+            : candidate.threatValue * 1000f - distance + UnityEngine.Random.Range(0f, 0.01f);
     }
 
     private float GetCurrentAttackRange()
@@ -2041,6 +2411,9 @@ public sealed class UnitLogic : MonoBehaviour
 
     private void ResetCombatRuntimeOnly()
     {
+        CancelFixedCharge(false);
+        ClearStun();
+        ClearControlImmunity();
         runtimeCurrentAmmo = runtimeMaxAmmo;
         runtimeInBayonetMode = runtimeMaxAmmo <= 0;
         attackCooldown = 0f;
@@ -2053,6 +2426,8 @@ public sealed class UnitLogic : MonoBehaviour
 
     private void Die(UnitLogic attacker)
     {
+        CancelFixedCharge(false);
+        ClearStun();
         ClearTemporaryShields();
         runtimeCurrentHp = 0;
         isCombatEnabled = false;
@@ -2115,7 +2490,7 @@ public sealed class UnitLogic : MonoBehaviour
 
     private void TryTriggerFirstBayonetStrike(UnitLogic other)
     {
-        if (!runtimeInBayonetMode || hasTriggeredBayonetContact || other == null || !other.IsAlive || !IsHostileTo(other))
+        if (fixedChargeActive || IsStunned || !runtimeInBayonetMode || hasTriggeredBayonetContact || other == null || !other.IsAlive || !IsHostileTo(other))
         {
             return;
         }
@@ -2136,7 +2511,7 @@ public sealed class UnitLogic : MonoBehaviour
 
     private void NotifyHostileContact(UnitLogic other)
     {
-        if (!CanTickCombat() || other == null || !other.IsAlive || !IsHostileTo(other))
+        if (fixedChargeActive || !CanTickCombat() || other == null || !other.IsAlive || !IsHostileTo(other))
         {
             return;
         }
@@ -2398,6 +2773,26 @@ public sealed class UnitLogic : MonoBehaviour
         return trimmed + nextTier;
     }
 
+    private readonly struct FireShotPlan
+    {
+        public readonly UnitLogic Target;
+        public readonly float OutgoingDamage;
+        public readonly DistanceAttackSnapshot DistanceSnapshot;
+        public readonly BounceProjectileContext BounceContext;
+
+        public FireShotPlan(
+            UnitLogic target,
+            float outgoingDamage,
+            DistanceAttackSnapshot distanceSnapshot,
+            BounceProjectileContext bounceContext)
+        {
+            Target = target;
+            OutgoingDamage = outgoingDamage;
+            DistanceSnapshot = distanceSnapshot;
+            BounceContext = bounceContext;
+        }
+    }
+
     [Serializable]
     public sealed class ProjectileLaunchContext
     {
@@ -2410,6 +2805,7 @@ public sealed class UnitLogic : MonoBehaviour
         public AttackDamageTrack damageTrack;
         public bool canCrit;
         public DistanceAttackSnapshot distanceSnapshot;
+        public BounceProjectileContext bounceContext;
         public Vector3 targetPositionAtLaunch;
 
         public void ResolveHit(UnitLogic hitUnit)
@@ -2424,7 +2820,7 @@ public sealed class UnitLogic : MonoBehaviour
             }
         }
 
-        public ProjectileLaunchContext(UnitLogic attacker, UnitLogic target, float damage, float projectileSpeed, float penetrationPct, float penetrationFlat, AttackDamageTrack damageTrack, bool canCrit, DistanceAttackSnapshot distanceSnapshot)
+        public ProjectileLaunchContext(UnitLogic attacker, UnitLogic target, float damage, float projectileSpeed, float penetrationPct, float penetrationFlat, AttackDamageTrack damageTrack, bool canCrit, DistanceAttackSnapshot distanceSnapshot, BounceProjectileContext bounceContext = null)
         {
             this.attacker = attacker;
             this.target = target;
@@ -2435,7 +2831,26 @@ public sealed class UnitLogic : MonoBehaviour
             this.damageTrack = damageTrack;
             this.canCrit = canCrit;
             this.distanceSnapshot = distanceSnapshot;
+            this.bounceContext = bounceContext;
             targetPositionAtLaunch = target != null ? target.transform.position : Vector3.zero;
+        }
+    }
+
+    [Serializable]
+    public sealed class BounceProjectileContext
+    {
+        public int RemainingBounces;
+        public float BounceDamage;
+        public readonly List<UnitLogic> HitTargets = new List<UnitLogic>();
+
+        public BounceProjectileContext(int remainingBounces, float bounceDamage, UnitLogic initialTarget)
+        {
+            RemainingBounces = Mathf.Max(0, remainingBounces);
+            BounceDamage = Mathf.Max(0f, bounceDamage);
+            if (initialTarget != null)
+            {
+                HitTargets.Add(initialTarget);
+            }
         }
     }
 

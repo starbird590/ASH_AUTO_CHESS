@@ -566,7 +566,7 @@ public class ShopManager : MonoBehaviour
             for (int i = 0; i < battlefield.childCount; i++)
             {
                 UnitLogic unit = battlefield.GetChild(i).GetComponent<UnitLogic>();
-                if (unit != null && unit.faction == UnitFaction.Player)
+                if (unit != null && unit.faction == UnitFaction.Player && !unit.IsSummoned)
                 {
                     totalCost += Mathf.Max(0, unit.unitCost);
                 }

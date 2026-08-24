@@ -22,6 +22,11 @@ public sealed class ChessPieceStatusBarUI : MonoBehaviour
     [SerializeField] private Color enemyHealthColor = new Color(0.9f, 0.24f, 0.22f, 1f);
     [SerializeField] private Color neutralHealthColor = new Color(0.95f, 0.75f, 0.18f, 1f);
 
+    [Header("Shield")]
+    [SerializeField] private Image shieldFillImage;
+    [SerializeField] private Graphic shieldValueText;
+    [SerializeField] private Color shieldColor = new Color(0.18f, 0.78f, 1f, 0.62f);
+
     [Header("Status Icons")]
     [SerializeField] private Image starTierIcon;
     [SerializeField] private Sprite oneStarSprite;
@@ -45,6 +50,7 @@ public sealed class ChessPieceStatusBarUI : MonoBehaviour
         unitSpriteRenderer = GetComponent<SpriteRenderer>();
         ValidateConfiguration();
         ConfigureHealthFill();
+        ConfigureShieldFill();
         ConfigureStatusCanvas();
         RefreshNow();
     }
@@ -94,6 +100,7 @@ public sealed class ChessPieceStatusBarUI : MonoBehaviour
         }
 
         RefreshHealth();
+        RefreshShield();
         RefreshStarTier();
         RefreshAttackMode();
         RefreshCurrentAmmo();
@@ -132,6 +139,44 @@ public sealed class ChessPieceStatusBarUI : MonoBehaviour
 
         healthFillImage.fillAmount = Mathf.Clamp01((float)unit.CurrentHp / Mathf.Max(1, unit.MaxHp));
         healthFillImage.color = GetHealthColor(unit.faction);
+    }
+
+    private void RefreshShield()
+    {
+        int shieldAmount = unit.TemporaryShield;
+        bool hasShield = shieldAmount > 0;
+        if (shieldFillImage == null)
+        {
+            if (hasShield)
+            {
+                WarnOnce("shield-fill", "Assign the Image used as the Shield overlay fill.");
+            }
+        }
+        else
+        {
+            shieldFillImage.enabled = hasShield;
+            if (hasShield)
+            {
+                shieldFillImage.fillAmount = Mathf.Clamp01((float)shieldAmount / Mathf.Max(1, unit.MaxHp));
+                shieldFillImage.color = shieldColor;
+            }
+        }
+
+        if (shieldValueText == null)
+        {
+            if (hasShield)
+            {
+                WarnOnce("shield-value-text", "Assign a legacy Text or TextMeshPro text component for the Shield value.");
+            }
+
+            return;
+        }
+
+        shieldValueText.enabled = hasShield;
+        if (hasShield && !TrySetText(shieldValueText, shieldAmount.ToString()))
+        {
+            WarnOnce("shield-value-text-type", "Shield Value must reference a legacy Text or TextMeshPro text component.");
+        }
     }
 
     private void RefreshStarTier()
@@ -199,6 +244,18 @@ public sealed class ChessPieceStatusBarUI : MonoBehaviour
         healthFillImage.fillOrigin = (int)Image.OriginHorizontal.Left;
     }
 
+    private void ConfigureShieldFill()
+    {
+        if (shieldFillImage == null)
+        {
+            return;
+        }
+
+        shieldFillImage.type = Image.Type.Filled;
+        shieldFillImage.fillMethod = Image.FillMethod.Horizontal;
+        shieldFillImage.fillOrigin = (int)Image.OriginHorizontal.Left;
+    }
+
     private void ValidateConfiguration()
     {
         if (statusCanvas == null)
@@ -213,6 +270,16 @@ public sealed class ChessPieceStatusBarUI : MonoBehaviour
         if (healthFillImage == null)
         {
             WarnOnce("health-fill", "Assign the Image used as the Health Bar fill.");
+        }
+
+        if (shieldFillImage == null)
+        {
+            WarnOnce("shield-fill", "Assign the Image used as the Shield overlay fill.");
+        }
+
+        if (shieldValueText == null)
+        {
+            WarnOnce("shield-value-text", "Assign a legacy Text or TextMeshPro text component for the Shield value.");
         }
 
         if (starTierIcon == null)

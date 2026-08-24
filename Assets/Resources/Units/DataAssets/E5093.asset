@@ -16,6 +16,7 @@ MonoBehaviour:
   chessName: DEBUFF-BOSS
   unitPrefab: {fileID: 0}
   unitSprite: {fileID: 21300000, guid: c5865906e061d7647920242c3dcbd74a, type: 3}
+  boardSprite: {fileID: 0}
   unionId: 
   faction: 1
   playerDirective: 0
@@ -23,6 +24,7 @@ MonoBehaviour:
   unitPrice: 0
   unitRare: 5
   unitTier: 3
+  isShopRecruitable: 0
   unitType: 0
   attackType: 3
   baseHp: 552
@@ -50,3 +52,4 @@ MonoBehaviour:
   captureSpeed: 0.3
   threatValue: 117
   skillIds: 
+  summonCellCapacity: 4

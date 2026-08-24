@@ -26,6 +26,7 @@ public class UnitDetailPanelUI : MonoBehaviour
     public bool hideOnAwake = true;
 
     private CanvasGroup canvasGroup;
+    private UnitLogic shownUnit;
 
     public static UnitDetailPanelUI ResolveInstance()
     {
@@ -84,6 +85,7 @@ public class UnitDetailPanelUI : MonoBehaviour
             return;
         }
 
+        shownUnit = unit;
         Refresh(unit.unitDataConfig, unit);
         ShowPanel();
     }
@@ -96,12 +98,14 @@ public class UnitDetailPanelUI : MonoBehaviour
             return;
         }
 
+        shownUnit = null;
         Refresh(unitData, null);
         ShowPanel();
     }
 
     public void Hide()
     {
+        shownUnit = null;
         if (canvasGroup != null)
         {
             canvasGroup.alpha = 0f;
@@ -110,6 +114,16 @@ public class UnitDetailPanelUI : MonoBehaviour
         }
 
         gameObject.SetActive(false);
+    }
+
+    public void RefreshIfShowing(UnitLogic unit)
+    {
+        if (unit == null || shownUnit != unit || !gameObject.activeInHierarchy)
+        {
+            return;
+        }
+
+        Refresh(unit.unitDataConfig, unit);
     }
 
     private void ShowPanel()
@@ -215,12 +229,12 @@ public class UnitDetailPanelUI : MonoBehaviour
         builder.AppendLine("Move " + FormatFloat(GetMoveSpeed(unitData, unit)) + "  Capture " + FormatFloat(GetCaptureSpeed(unitData, unit)) + "  Threat " + GetThreatValue(unitData, unit));
         builder.AppendLine();
         builder.AppendLine("Fire");
-        builder.AppendLine("Damage " + GetFireDamage(unitData, unit) + "  Range " + GetFireRange(unitData, unit) + "  Rate " + FormatFloat(GetFireRate(unitData, unit)));
+        builder.AppendLine("Damage " + FormatDamageComparedToBase(GetFireDamage(unitData, unit), GetBaseFireDamage(unitData), unit != null) + "  Range " + GetFireRange(unitData, unit) + "  Rate " + FormatFloat(GetFireRate(unitData, unit)));
         builder.AppendLine("Speed " + FormatFloat(GetFireSpeed(unitData, unit)) + "  Ammo " + GetMaxAmmo(unitData, unit) + "  Reload " + GetAmmoSpeed(unitData, unit));
         builder.AppendLine("Pen " + FormatPercent(GetFirePenPct(unitData, unit)) + " + " + FormatFloat(GetFirePenFlat(unitData, unit)) + "  AOE " + GetDamageAoe(unitData, unit));
         builder.AppendLine();
         builder.AppendLine("Bayonet");
-        builder.AppendLine("Damage " + GetBayonetDamage(unitData, unit) + "  Range " + GetBayonetRange(unitData, unit) + "  Speed " + FormatFloat(GetBayonetSpeed(unitData, unit)));
+        builder.AppendLine("Damage " + FormatDamageComparedToBase(GetBayonetDamage(unitData, unit), GetBaseBayonetDamage(unitData), unit != null) + "  Range " + GetBayonetRange(unitData, unit) + "  Speed " + FormatFloat(GetBayonetSpeed(unitData, unit)));
         builder.AppendLine("Pen " + FormatPercent(GetBayonetPenPct(unitData, unit)) + " + " + FormatFloat(GetBayonetPenFlat(unitData, unit)));
         builder.AppendLine();
         builder.AppendLine("Crit");
@@ -341,6 +355,17 @@ public class UnitDetailPanelUI : MonoBehaviour
         return (value * 100f).ToString("0.#") + "%";
     }
 
+    private static string FormatDamageComparedToBase(int currentValue, int baseValue, bool isRuntimeUnit)
+    {
+        if (!isRuntimeUnit || currentValue == baseValue)
+        {
+            return currentValue.ToString();
+        }
+
+        string color = currentValue > baseValue ? "#00C853" : "#E53935";
+        return "<color=" + color + ">" + currentValue + "</color>";
+    }
+
     private static string YesNo(bool value)
     {
         return value ? "Yes" : "No";
@@ -356,6 +381,7 @@ public class UnitDetailPanelUI : MonoBehaviour
     private static float GetCritRate(UnitLogicDataSO data, UnitLogic unit) => unit != null ? unit.critRate : Mathf.Max(0f, data != null ? data.critRate : 0f);
     private static float GetCritDamage(UnitLogicDataSO data, UnitLogic unit) => unit != null ? unit.critDamage : Mathf.Max(0f, data != null ? data.critDamage : 0f);
     private static int GetFireDamage(UnitLogicDataSO data, UnitLogic unit) => unit != null ? unit.fireDamage : Mathf.Max(0, data != null ? data.fireDamage : 0);
+    private static int GetBaseFireDamage(UnitLogicDataSO data) => Mathf.Max(0, data != null ? data.fireDamage : 0);
     private static float GetFireRate(UnitLogicDataSO data, UnitLogic unit) => unit != null ? unit.fireRate : Mathf.Max(0f, data != null ? data.fireRate : 0f);
     private static float GetFireSpeed(UnitLogicDataSO data, UnitLogic unit) => unit != null ? unit.fireSpeed : Mathf.Max(0.01f, data != null ? data.fireSpeed : 0.01f);
     private static int GetFireRange(UnitLogicDataSO data, UnitLogic unit) => unit != null ? unit.fireRange : Mathf.Max(0, data != null ? data.fireRange : 0);
@@ -365,6 +391,7 @@ public class UnitDetailPanelUI : MonoBehaviour
     private static float GetFirePenFlat(UnitLogicDataSO data, UnitLogic unit) => unit != null ? unit.firePenFlat : Mathf.Max(0f, data != null ? data.firePenFlat : 0f);
     private static int GetDamageAoe(UnitLogicDataSO data, UnitLogic unit) => unit != null ? unit.damageAoe : Mathf.Max(0, data != null ? data.damageAoe : 0);
     private static int GetBayonetDamage(UnitLogicDataSO data, UnitLogic unit) => unit != null ? unit.bayonetDamage : Mathf.Max(0, data != null ? data.bayonetDamage : 0);
+    private static int GetBaseBayonetDamage(UnitLogicDataSO data) => Mathf.Max(0, data != null ? data.bayonetDamage : 0);
     private static float GetBayonetSpeed(UnitLogicDataSO data, UnitLogic unit) => unit != null ? unit.bayonetSpeed : Mathf.Max(0.01f, data != null ? data.bayonetSpeed : 0.01f);
     private static int GetBayonetRange(UnitLogicDataSO data, UnitLogic unit) => unit != null ? unit.bayonetRange : Mathf.Max(0, data != null ? data.bayonetRange : 0);
     private static float GetBayonetPenPct(UnitLogicDataSO data, UnitLogic unit) => unit != null ? unit.bayonetPenPct : Mathf.Max(0f, data != null ? data.bayonetPenPct : 0f);

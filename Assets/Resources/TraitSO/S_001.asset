@@ -13,19 +13,15 @@ MonoBehaviour:
   m_Name: S_001
   m_EditorClassIdentifier: 
   unionId: S_001
-  traitName: "\u8F7B\u5766\u5E2E"
+  traitName: "\u7EA2\u5341\u6708\u94C1\u58C1"
   icon: {fileID: 0}
-  description: "\u7ED9\u6211\u65B9\u5355\u4F4D\u63D0\u4F9B5\u62A4\u7532"
+  description: "\u7EA2\u5341\u6708\u94C1\u58C1"
   tiers:
   - unionChildId: S_00101
-    unionCounts: 1
-    levelDescription: "\u4F1A\u4E3A\u8F7B\u5766\u5E2E\u5355\u4F4D\u989D\u5916\u63D0\u4F9B10\u70B9\u62A4\u7532"
-    skillIds: S00100;S00101
-  - unionChildId: S_00102
     unionCounts: 2
-    levelDescription: "\u4F1A\u4E3A\u8F7B\u5766\u5E2E\u5355\u4F4D\u989D\u5916\u63D0\u4F9B15\u70B9\u62A4\u7532"
-    skillIds: S00100;S00102
-  - unionChildId: S_00103
-    unionCounts: 3
-    levelDescription: "\u4F1A\u4E3A\u8F7B\u5766\u5E2E\u5355\u4F4D\u989D\u5916\u63D0\u4F9B20\u70B9\u62A4\u7532"
-    skillIds: S00100;S00103
+    levelDescription: "\u7EA2\u5341\u6708\u94C1\u58C1\u6210\u5458\u6700\u5927\u751F\u547D+10%\uFF0C\u706B\u529B\u62A4\u7532\u548C\u767D\u5203\u62A4\u7532+10"
+    skillIds: S_0010101;S_0010102;S_0010103
+  - unionChildId: S_00102
+    unionCounts: 4
+    levelDescription: "\u7EA2\u5341\u6708\u94C1\u58C1\u6210\u5458\u6700\u5927\u751F\u547D+20%\uFF0C\u53CC\u62A4\u7532+20\uFF1B\u6218\u6597\u5F00\u59CB\u83B7\u5F97\u6700\u5927\u751F\u547D12%\u7684\u62A4\u76FE"
+    skillIds: S_0010201;S_0010202;S_0010203;S_0010204

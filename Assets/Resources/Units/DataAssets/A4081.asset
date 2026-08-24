@@ -13,40 +13,43 @@ MonoBehaviour:
   m_Name: A4081
   m_EditorClassIdentifier: 
   chessId: A4081
-  chessName: "\u5C5E\u6027\u63D0\u5347-\u68CB\u5B50A\u2605"
+  chessName: "\u6781\u4E1C\u8865\u7ED9\u8F66\u2605"
   unitPrefab: {fileID: 0}
   unitSprite: {fileID: 21300000, guid: 8595a9839c05bfd4ea9dd5bacdcc020c, type: 3}
-  unionId: S_007
+  boardSprite: {fileID: 0}
+  unionId: S_007;S_005
   faction: 0
   playerDirective: 0
   unitCost: 1
   unitPrice: 4
   unitRare: 4
   unitTier: 1
+  isShopRecruitable: 1
   unitType: 0
   attackType: 3
-  baseHp: 179
-  baseArmor: 4
-  bayonetArmor: 2
+  baseHp: 95
+  baseArmor: 9
+  bayonetArmor: 9
   critRate: 0.05
   critDamage: 1.5
-  fireDamage: 12
-  fireRate: 0.8
+  fireDamage: 7
+  fireRate: 0.85
   fireSpeed: 9
   fireRange: 3
-  ammo: 24
+  ammo: 8
   ammoSpeed: 1
   firePenPct: 0
   firePenFlat: 0
   damageAoe: 0
-  bayonetId: 
-  bayonetDamage: 4
+  bayonetId: '{A4081_1,A4081_2,A4081_3,A4081_4,A4081_5}'
+  bayonetDamage: 5
   bayonetCost: '[5,0.01]'
-  bayonetSpeed: 1.1
+  bayonetSpeed: 0.95
   bayonetRange: 1
   bayonetPenPct: 0
   bayonetPenFlat: 0
-  moveSpeed: 0.8
-  captureSpeed: 0.5
-  threatValue: 13
+  moveSpeed: 0.9
+  captureSpeed: 0.3
+  threatValue: 7
   skillIds: 
+  summonCellCapacity: 1

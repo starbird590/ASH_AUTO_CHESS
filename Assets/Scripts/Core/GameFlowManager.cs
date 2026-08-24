@@ -59,6 +59,7 @@ public class GameFlowManager : MonoBehaviour
 
     private readonly List<UnitLogic> playerUnits = new List<UnitLogic>();
     private readonly List<UnitLogic> newlyPurchasedUnits = new List<UnitLogic>();
+    private readonly List<BattleRewardEntry> pendingBattleRewardEntries = new List<BattleRewardEntry>();
     private readonly Dictionary<UnitLogic, Vector2Int> battleStartDeployPositions = new Dictionary<UnitLogic, Vector2Int>();
     private readonly Dictionary<UnitLogic, int> survivorHpSnapshot = new Dictionary<UnitLogic, int>();
 
@@ -74,6 +75,7 @@ public class GameFlowManager : MonoBehaviour
     public int DefaultStageReward => defaultStageReward;
     public int DefaultDefeatReward => defaultDefeatReward;
     public int PendingStageReward => pendingStageReward;
+    public IReadOnlyList<BattleRewardEntry> PendingBattleRewardEntries => pendingBattleRewardEntries;
     public bool LastBattleWasVictory => lastBattleWasVictory;
     public float BattleElapsedSeconds => battleElapsedSeconds;
     public float BattleTimeLimitSeconds => battleTimeLimitSeconds;
@@ -196,6 +198,25 @@ public class GameFlowManager : MonoBehaviour
         battleFinished = true;
         lastBattleWasVictory = victory;
         pendingStageReward = Mathf.Max(0, reward);
+        pendingBattleRewardEntries.Clear();
+        pendingBattleRewardEntries.Add(new BattleRewardEntry("关卡奖励", pendingStageReward));
+
+        if (SkillRuntimeManager.HasInstance)
+        {
+            BattleRewardEntry[] skillRewards = SkillRuntimeManager.Instance.CollectBattleEndGoldRewards(victory);
+            for (int i = 0; i < skillRewards.Length; i++)
+            {
+                BattleRewardEntry skillReward = skillRewards[i];
+                if (skillReward == null || skillReward.Amount <= 0)
+                {
+                    continue;
+                }
+
+                pendingBattleRewardEntries.Add(skillReward);
+                pendingStageReward += skillReward.Amount;
+            }
+        }
+
         hasPendingBattleResult = true;
         ChangeState(GameState.Result);
     }
@@ -672,6 +693,7 @@ public class GameFlowManager : MonoBehaviour
         HideStageMapUI();
         HideBattleResultUI();
 
+        pendingBattleRewardEntries.Clear();
         battleElapsedSeconds = 0f;
         battleFinished = false;
         strategicLineCaptureProgress = 0f;

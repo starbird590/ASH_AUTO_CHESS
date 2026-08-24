@@ -10,6 +10,8 @@ The baseline phones are a Redmi Note 7 with 4 GB of memory using Chrome on Andro
 
 The release WebGL build uses native Gzip compression without JavaScript decompression fallback. This keeps the load path compatible with browsers over HTTP or HTTPS and preserves WebAssembly streaming for faster startup. The deployment server must return `Content-Encoding: gzip` for compressed build files and `Content-Type: application/wasm` for WebAssembly files.
 
+The release build is hosted on Cloudflare Pages. Its deployment output must include a `_headers` file that applies the required Gzip and WebAssembly response headers.
+
 The first mobile WebGL pass must keep the existing global Canvas scale mode so the current hand-arranged UI does not shift unpredictably. Any layout issue found in real-device testing should be corrected panel by panel instead of changing the scale behaviour for every UI at once.
 
 Desktop browser and Unity Editor play remain useful compatibility and development paths, but do not substitute for testing the two primary mobile browser targets.

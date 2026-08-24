@@ -13,40 +13,43 @@ MonoBehaviour:
   m_Name: A2023
   m_EditorClassIdentifier: 
   chessId: A2023
-  chessName: "\u706B\u529B\u8F93\u51FA-\u7279\u6548-\u68CB\u5B50A\u2605\u2605\u2605"
+  chessName: "\u661F\u5C18\u88C5\u7532\u8F66\u2605\u2605\u2605"
   unitPrefab: {fileID: 0}
   unitSprite: {fileID: 21300000, guid: 2d4532317c3893a4bacdd11d076d4e48, type: 3}
-  unionId: S_002
+  boardSprite: {fileID: 0}
+  unionId: S_006;S_003
   faction: 0
   playerDirective: 0
   unitCost: 1
   unitPrice: 2
   unitRare: 2
   unitTier: 3
+  isShopRecruitable: 0
   unitType: 0
   attackType: 3
-  baseHp: 329
-  baseArmor: 6
-  bayonetArmor: 0
+  baseHp: 288
+  baseArmor: 12
+  bayonetArmor: 12
   critRate: 0.05
   critDamage: 1.5
-  fireDamage: 36
-  fireRate: 0.8
-  fireSpeed: 7.7
-  fireRange: 4
-  ammo: 145
-  ammoSpeed: 2
+  fireDamage: 22
+  fireRate: 0.9
+  fireSpeed: 9
+  fireRange: 2
+  ammo: 7
+  ammoSpeed: 1
   firePenPct: 0
   firePenFlat: 0
   damageAoe: 0
-  bayonetId: 
-  bayonetDamage: 11
+  bayonetId: '{A2023_1,A2023_2}'
+  bayonetDamage: 17
   bayonetCost: '[5,0.01]'
-  bayonetSpeed: 1
+  bayonetSpeed: 0.9
   bayonetRange: 1
   bayonetPenPct: 0
   bayonetPenFlat: 0
-  moveSpeed: 0.9
-  captureSpeed: 0.2
-  threatValue: 55
+  moveSpeed: 0.8
+  captureSpeed: 0.3
+  threatValue: 20
   skillIds: 
+  summonCellCapacity: 4

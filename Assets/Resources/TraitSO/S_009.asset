@@ -1,0 +1,27 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: affeae24138cebd4db9a5b3289ca4f6a, type: 3}
+  m_Name: S_009
+  m_EditorClassIdentifier: 
+  unionId: S_009
+  traitName: "\u767D\u5203\u8F66"
+  icon: {fileID: 0}
+  description: "\u767D\u5203\u8F66"
+  tiers:
+  - unionChildId: S_00901
+    unionCounts: 2
+    levelDescription: "\u5168\u961F\u767D\u5203\u653B\u51FB\u901F\u5EA6+10%\uFF0C\u767D\u5203\u8F66\u6210\u5458\u767D\u5203\u62A4\u7532+10"
+    skillIds: S_0090101;S_0090102
+  - unionChildId: S_00902
+    unionCounts: 3
+    levelDescription: "\u5168\u961F\u767D\u5203\u653B\u51FB\u901F\u5EA6+18%\uFF0C\u767D\u5203\u8F66\u6210\u5458\u767D\u5203\u62A4\u7532+20\u3001\u767D\u5203\u4F24\u5BB3+12%"
+    skillIds: S_0090201;S_0090202;S_0090203

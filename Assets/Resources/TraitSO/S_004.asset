@@ -13,11 +13,11 @@ MonoBehaviour:
   m_Name: S_004
   m_EditorClassIdentifier: 
   unionId: S_004
-  traitName: "\u5F39\u836F\u8865\u7ED9\u961F"
+  traitName: "\u767D\u8537\u8587\u8D35\u65CF"
   icon: {fileID: 0}
-  description: "\u4F1A\u4E3A\u573A\u4E0A\u7684\u5355\u4F4D\u63D0\u4F9B\u5404\u79CD\u652F\u63F4"
+  description: "\u767D\u8537\u8587\u8D35\u65CF"
   tiers:
   - unionChildId: S_00401
-    unionCounts: 1
-    levelDescription: "\u6BCF10\u79D2\u4E3A\u6240\u6709\u5355\u4F4D\u56DE\u590D5\u53D1\u5F39\u836F"
-    skillIds: S00401
+    unionCounts: 2
+    levelDescription: "\u767D\u8537\u8587\u8D35\u65CF\u6210\u5458\u51FB\u6740\u540E\u6062\u590D6%\u6700\u5927\u751F\u547D\uFF0C\u5E76\u83B7\u5F974%\u706B\u529B\u548C\u767D\u5203\u4F24\u5BB3\uFF0C\u6700\u591A4\u5C42"
+    skillIds: S_0040101;S_0040102

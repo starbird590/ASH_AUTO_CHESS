@@ -414,6 +414,21 @@ Unity 配置重点：
 13. 如果改了羁绊，确认左侧羁绊 UI 和战斗属性加成都正确。
 14. 如果改了 CSV，确认 Unity 自动生成/更新对应资产，并检查 Console 是否有导入警告。
 15. 如果改了后勤面板，确认资金、Cost、等级、经验显示同步刷新。
+## 固定移动 WebGL 约定
+
+以下内容已经由星鸟确认。后续任务必须直接遵守，不要再次询问游戏是否横屏、是否全屏、是否使用拖拽、目标浏览器、测试机型等；只有星鸟明确要求修改约定时，才重新讨论。
+
+- 主平台是手机浏览器中的 Unity WebGL；桌面浏览器和 Unity Editor 仅作为兼容与开发路径。
+- 页面以横屏全屏为目标。页面启动时直接尝试横屏和全屏；受浏览器限制时，保留“请横置手机”的阻塞状态，不提供可玩的竖屏布局。
+- 必须适配 Android Chrome 与 iPhone Safari，布局覆盖 16:9 横屏到 iPhone 刘海屏宽屏，并使用浏览器安全区保护重要 UI。
+- 网页内禁止浏览器缩放、页面滚动和下拉刷新干扰游戏触摸。
+- 部署以拖拽为主交互。单位拖拽必须使用 Unity Pointer/EventSystem 输入；拖动单位显示在手指上方约一格，但落点按手指实际松开位置计算。合法战场格和备战席位显示落点预览。
+- 第一轮移动 WebGL 适配不全局修改现有 Canvas 缩放模式；实际设备发现布局问题后，按具体面板逐个调整。
+- 玩家首次触摸已加载游戏时同时解锁 WebGL 音频，不显示额外开始按钮，也不播放可听见的解锁声音。
+- 性能验收下限是在正常游戏中稳定至少 30 FPS，不把所有设备硬锁到 30 FPS。验收机为 Redmi Note 7（4GB，Chrome）和 iPhone X（Safari）。
+- 发布构建使用原生 Gzip 压缩，不使用 JavaScript 解压回退，保留浏览器的 WebAssembly 流式启动能力。
+- 发布平台固定为 Cloudflare Pages。部署时必须在构建产物根目录配置 `_headers`，使压缩文件返回 `Content-Encoding: gzip`，并使 WebAssembly 文件返回 `Content-Type: application/wasm`。
+
 ## Agent skills
 
 ### Issue tracker

@@ -50,7 +50,9 @@ public static class UnitCSVImporter
         "moveSpeed",
         "captureSpeed",
         "threatValue",
-        "skillIds"
+        "skillIds",
+        "summonCellCapacity",
+        "isShopRecruitable"
     };
 
     private static bool isSilentBatchImportRunning;
@@ -173,6 +175,7 @@ public static class UnitCSVImporter
             UnitLogicDataSO unitData = LoadOrCreateUnitData(chessId.Trim(), outputAssetFolder);
             FillUnitData(unitData, row, columnIndexByField);
             AssignUnitSprite(unitData, row, columnIndexByField);
+            AssignBoardSprite(unitData, row, columnIndexByField);
             EditorUtility.SetDirty(unitData);
             AutoWireMatchingPrefabs(unitData);
             importedCount++;
@@ -240,6 +243,7 @@ public static class UnitCSVImporter
         data.unitPrice = GetInt(row, columns, "unitPrice");
         data.unitRare = GetInt(row, columns, "unitRare");
         data.unitTier = GetInt(row, columns, "unitTier");
+        data.isShopRecruitable = GetShopRecruitable(row, columns, data);
         data.unitType = GetInt(row, columns, "unitType");
         data.attackType = GetInt(row, columns, "attackType");
         data.baseHp = GetInt(row, columns, "baseHp");
@@ -267,6 +271,7 @@ public static class UnitCSVImporter
         data.captureSpeed = GetFloat(row, columns, "captureSpeed");
         data.threatValue = GetInt(row, columns, "threatValue");
         data.skillIds = GetString(row, columns, "skillIds");
+        data.summonCellCapacity = GetOptionalPositiveInt(row, columns, "summonCellCapacity", 4);
     }
 
     private static void AssignUnitSprite(UnitLogicDataSO data, List<string> row, Dictionary<string, int> columns)
@@ -290,7 +295,7 @@ public static class UnitCSVImporter
 
         string trimmedSpriteName = spriteName.Trim();
         string resourcePath = "Units/Icons/" + trimmedSpriteName;
-        Sprite sprite = LoadUnitSprite(trimmedSpriteName, resourcePath);
+        Sprite sprite = LoadSprite(trimmedSpriteName, resourcePath);
         data.unitSprite = sprite;
 
         if (sprite == null)
@@ -299,14 +304,43 @@ public static class UnitCSVImporter
         }
     }
 
-    private static Sprite LoadUnitSprite(string spriteName, string resourcePath)
+    private static void AssignBoardSprite(UnitLogicDataSO data, List<string> row, Dictionary<string, int> columns)
+    {
+        if (data == null)
+        {
+            return;
+        }
+
+        // Older tables do not have this optional column. Preserve any Inspector assignment in that case.
+        if (!columns.ContainsKey("boardSpriteName"))
+        {
+            return;
+        }
+
+        string spriteName = GetString(row, columns, "boardSpriteName");
+        if (string.IsNullOrWhiteSpace(spriteName))
+        {
+            data.boardSprite = null;
+            return;
+        }
+
+        string trimmedSpriteName = spriteName.Trim();
+        string resourcePath = "Units/BoardSprites/" + trimmedSpriteName;
+        data.boardSprite = LoadSprite(trimmedSpriteName, resourcePath);
+        if (data.boardSprite == null)
+        {
+            Debug.LogWarning("[UnitCSVImporter] Missing board sprite Resources/" + resourcePath + ", ChessId=" + data.chessId);
+        }
+    }
+
+    private static Sprite LoadSprite(string spriteName, string resourcePath)
     {
         if (string.IsNullOrWhiteSpace(spriteName))
         {
             return null;
         }
 
-        string assetPath = "Assets/Resources/Units/Icons/" + spriteName.Trim() + ".png";
+        string assetPath = "Assets/Resources/" + resourcePath.Trim().TrimStart('/') + ".png";
         Sprite editorSprite = AssetDatabase.LoadAssetAtPath<Sprite>(assetPath);
         if (editorSprite != null)
         {
@@ -497,6 +531,41 @@ public static class UnitCSVImporter
 
         Debug.LogWarning("[UnitCSVImporter] 整数字段解析失败：" + fieldName + " = " + value);
         return 0;
+    }
+
+    private static int GetOptionalPositiveInt(List<string> row, Dictionary<string, int> columns, string fieldName, int fallback)
+    {
+        string value = GetCell(row, columns, fieldName);
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return Mathf.Max(1, fallback);
+        }
+
+        int parsed = GetInt(row, columns, fieldName);
+        return parsed > 0 ? parsed : Mathf.Max(1, fallback);
+    }
+
+    private static bool GetShopRecruitable(List<string> row, Dictionary<string, int> columns, UnitLogicDataSO data)
+    {
+        string value = GetString(row, columns, "isShopRecruitable");
+        if (value == "1")
+        {
+            return true;
+        }
+
+        if (value == "0")
+        {
+            return false;
+        }
+
+        if (data != null && data.faction == 0 && data.unitTier == 1 && data.unitPrice > 0)
+        {
+            Debug.LogWarning(
+                "[UnitCSVImporter] IsShopRecruitable must be 0 or 1. The unit is excluded from the shop: "
+                + data.chessId);
+        }
+
+        return false;
     }
 
     private static float GetFloat(List<string> row, Dictionary<string, int> columns, string fieldName)

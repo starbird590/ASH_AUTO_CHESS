@@ -13,40 +13,43 @@ MonoBehaviour:
   m_Name: A5093
   m_EditorClassIdentifier: 
   chessId: A5093
-  chessName: "DEBUFF-\u68CB\u5B50A\u2605\u2605\u2605"
+  chessName: "\u6781\u4E1C\u5C04\u51FB\u8F66\u2605\u2605\u2605"
   unitPrefab: {fileID: 0}
   unitSprite: {fileID: 21300000, guid: 90fa863493bfc3f46b06bb4ea446565a, type: 3}
-  unionId: S_007
+  boardSprite: {fileID: 0}
+  unionId: S_008;S_005
   faction: 0
   playerDirective: 0
   unitCost: 1
   unitPrice: 5
   unitRare: 5
   unitTier: 3
+  isShopRecruitable: 0
   unitType: 0
   attackType: 3
-  baseHp: 695
-  baseArmor: 16
-  bayonetArmor: 10
+  baseHp: 289
+  baseArmor: 8
+  bayonetArmor: 7
   critRate: 0.05
   critDamage: 1.5
-  fireDamage: 60
-  fireRate: 0.8
-  fireSpeed: 7.7
-  fireRange: 4
-  ammo: 135
-  ammoSpeed: 2
+  fireDamage: 29
+  fireRate: 1.35
+  fireSpeed: 9
+  fireRange: 3
+  ammo: 11
+  ammoSpeed: 1
   firePenPct: 0
   firePenFlat: 0
   damageAoe: 0
-  bayonetId: 
-  bayonetDamage: 19
+  bayonetId: '{A5093_1}'
+  bayonetDamage: 14
   bayonetCost: '[5,0.01]'
-  bayonetSpeed: 1
+  bayonetSpeed: 0.95
   bayonetRange: 1
   bayonetPenPct: 0
   bayonetPenFlat: 0
-  moveSpeed: 0.9
+  moveSpeed: 1
   captureSpeed: 0.3
-  threatValue: 113
+  threatValue: 8
   skillIds: 
+  summonCellCapacity: 4

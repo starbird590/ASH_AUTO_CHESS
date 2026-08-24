@@ -1,0 +1,15 @@
+E:\灰烬1\灰烬自走棋\ASH_AUTO_CHESS\Tools\PrototypeBattleSimulation\bin\Debug\net10.0\PrototypeBattleSimulation.exe
+E:\灰烬1\灰烬自走棋\ASH_AUTO_CHESS\Tools\PrototypeBattleSimulation\bin\Debug\net10.0\PrototypeBattleSimulation.deps.json
+E:\灰烬1\灰烬自走棋\ASH_AUTO_CHESS\Tools\PrototypeBattleSimulation\bin\Debug\net10.0\PrototypeBattleSimulation.runtimeconfig.json
+E:\灰烬1\灰烬自走棋\ASH_AUTO_CHESS\Tools\PrototypeBattleSimulation\bin\Debug\net10.0\PrototypeBattleSimulation.dll
+E:\灰烬1\灰烬自走棋\ASH_AUTO_CHESS\Tools\PrototypeBattleSimulation\bin\Debug\net10.0\PrototypeBattleSimulation.pdb
+E:\灰烬1\灰烬自走棋\ASH_AUTO_CHESS\Tools\PrototypeBattleSimulation\obj\Debug\net10.0\PrototypeBattleSimulation.GeneratedMSBuildEditorConfig.editorconfig
+E:\灰烬1\灰烬自走棋\ASH_AUTO_CHESS\Tools\PrototypeBattleSimulation\obj\Debug\net10.0\PrototypeBattleSimulation.AssemblyInfoInputs.cache
+E:\灰烬1\灰烬自走棋\ASH_AUTO_CHESS\Tools\PrototypeBattleSimulation\obj\Debug\net10.0\PrototypeBattleSimulation.AssemblyInfo.cs
+E:\灰烬1\灰烬自走棋\ASH_AUTO_CHESS\Tools\PrototypeBattleSimulation\obj\Debug\net10.0\PrototypeBattleSimulation.csproj.CoreCompileInputs.cache
+E:\灰烬1\灰烬自走棋\ASH_AUTO_CHESS\Tools\PrototypeBattleSimulation\obj\Debug\net10.0\PrototypeBattleSimulation.sourcelink.json
+E:\灰烬1\灰烬自走棋\ASH_AUTO_CHESS\Tools\PrototypeBattleSimulation\obj\Debug\net10.0\PrototypeBattleSimulation.dll
+E:\灰烬1\灰烬自走棋\ASH_AUTO_CHESS\Tools\PrototypeBattleSimulation\obj\Debug\net10.0\refint\PrototypeBattleSimulation.dll
+E:\灰烬1\灰烬自走棋\ASH_AUTO_CHESS\Tools\PrototypeBattleSimulation\obj\Debug\net10.0\PrototypeBattleSimulation.pdb
+E:\灰烬1\灰烬自走棋\ASH_AUTO_CHESS\Tools\PrototypeBattleSimulation\obj\Debug\net10.0\PrototypeBattleSimulation.genruntimeconfig.cache
+E:\灰烬1\灰烬自走棋\ASH_AUTO_CHESS\Tools\PrototypeBattleSimulation\obj\Debug\net10.0\ref\PrototypeBattleSimulation.dll

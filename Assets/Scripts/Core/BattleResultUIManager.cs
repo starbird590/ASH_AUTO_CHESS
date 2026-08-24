@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Text;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -95,8 +97,42 @@ public class BattleResultUIManager : MonoBehaviour
 
         if (rewardText != null)
         {
-            rewardText.text = "+" + flowManager.PendingStageReward + "元";
+            rewardText.text = BuildRewardSummary(flowManager);
         }
+    }
+
+    private string BuildRewardSummary(GameFlowManager flowManager)
+    {
+        if (flowManager == null)
+        {
+            return string.Empty;
+        }
+
+        StringBuilder summary = new StringBuilder();
+        IReadOnlyList<BattleRewardEntry> entries = flowManager.PendingBattleRewardEntries;
+        for (int i = 0; i < entries.Count; i++)
+        {
+            BattleRewardEntry entry = entries[i];
+            if (entry == null)
+            {
+                continue;
+            }
+
+            if (summary.Length > 0)
+            {
+                summary.Append('\n');
+            }
+
+            summary.Append(entry.Label).Append("：+").Append(entry.Amount).Append("元");
+        }
+
+        if (summary.Length > 0)
+        {
+            summary.Append('\n');
+        }
+
+        summary.Append("合计：+").Append(flowManager.PendingStageReward).Append("元");
+        return summary.ToString();
     }
 
     private void ConfirmAndContinue()
