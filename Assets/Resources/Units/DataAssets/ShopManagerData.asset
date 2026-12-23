@@ -20,9 +20,9 @@ MonoBehaviour:
   - unitRare: 3
     cardCount: 11
   - unitRare: 4
-    cardCount: 10
+    cardCount: 11
   - unitRare: 5
-    cardCount: 9
+    cardCount: 10
   probabilityConfigs:
   - shopLevel: 1
     weightT1: 100
